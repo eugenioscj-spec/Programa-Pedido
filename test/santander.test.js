@@ -89,3 +89,38 @@ test('Santander: abre o .pfx no formato antigo da ICP-Brasil, mostra titular e v
   const cut = santander.certCheck(santander.config({ SANTANDER_CERT_PFX: b64.slice(0, 200), SANTANDER_CERT_SENHA: 'certa' }));
   assert.equal(cut.ok, false);
 });
+
+test('Santander: 2ª conexão (SANTANDER_2_*, ex.: a filial) com outra aplicação; erro numa não impede a outra', { skip: !hasOpenssl && 'sem openssl' }, async () => {
+  const db = openDatabase(':memory:');
+  const pfx2 = legacyPfx('y');
+  const env = { SANTANDER_CLIENT_ID: 'cid', SANTANDER_CLIENT_SECRET: 'sec', SANTANDER_AMBIENTE: 'producao',
+    SANTANDER_CERT_PFX: ENV.SANTANDER_CERT_PFX, SANTANDER_CERT_SENHA: 'x', SANTANDER_CONTAS: '4316.13005206-3',
+    SANTANDER_2_CLIENT_ID: 'cid2', SANTANDER_2_CLIENT_SECRET: 'sec2', SANTANDER_2_CERT_PFX: pfx2, SANTANDER_2_CERT_SENHA: 'y',
+    SANTANDER_2_CONTAS: '4316.13004227-7, 9999.1-1' };
+  assert.deepEqual(santander.configs(env).map((c) => [c.name, c.clientId, c.ambiente, c.accounts.length]),
+    [['Conexão 1', 'cid', 'producao', 1], ['Conexão 2', 'cid2', 'producao', 2]]);
+  assert.equal(santander.configs({ SANTANDER_CLIENT_ID: 'a' }).length, 1, 'sem SANTANDER_2_*, só uma conexão');
+  const seen = [];
+  const fake = async (o) => {
+    seen.push(o);
+    if (o.url === santander.URLS.producao.token) {
+      const p = new URLSearchParams(o.body);
+      return { status: 200, text: JSON.stringify({ access_token: `tok-${p.get('client_id')}` }) };
+    }
+    if (o.url.includes('/balances/')) return { status: 422, text: '{}' };
+    const id = new URL(o.url).pathname.split('/').pop();
+    const app = o.headers['X-Application-Key'];
+    assert.equal(o.headers.Authorization, `Bearer tok-${app}`, 'cada conexão usa o próprio token');
+    if (id === '9999.000000000011') return { status: 403, text: '{"message":"Forbidden"}' };
+    const map = { '4316.000130052063': 'cid', '4316.000130042277': 'cid2' };
+    assert.equal(app, map[id], 'a conta é lida pela aplicação dela');
+    return { status: 200, text: JSON.stringify({ _content: new URL(o.url).searchParams.get('_offset') === '1' ? [tx('21/11/2026', 10, 'CREDITO', `PIX ${app}`)] : [] }) };
+  };
+  const r = await createSantanderSync(db, createBank(db), { env, requestImpl: fake, log: () => {} }).run({ startDate: '2026-11-20', endDate: '2026-11-27' });
+  assert.deepEqual(r.results.map((x) => [x.conta, x.new]), [['4316 / 13005206-3', 1], ['4316 / 13004227-7', 1]]);
+  assert.equal(r.problems.length, 1);
+  assert.match(r.problems[0], /^Conexão 2: 9999 \/ 1-1: .*403/);
+  assert.equal(r.run.status, 'parcial');
+  const certs = new Set(seen.map((o) => o.tlsOptions.key));
+  assert.equal(certs.size, 2, 'cada conexão com o próprio certificado');
+});

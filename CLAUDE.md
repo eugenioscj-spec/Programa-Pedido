@@ -69,6 +69,8 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
   produção (ignorado). Grava em bank_transactions (bank_code 033), a cada 3 h 6h–22h, setting santander_auto.
   Plano do dono: tirar a GELARE da consultoria (copiar as variáveis de lá para cá + as 2 contas Santander das lojas) e,
   na consultoria, trocar pelos dados da cliente (Armazém) na reunião.
+  30/11/2026: 2ª conexão pronta (variáveis SANTANDER_2_CLIENT_ID/SECRET/CERT_PFX/CERT_SENHA/CONTAS; ambiente herda da 1ª)
+  para a conta da FILIAL (CNPJ 0002-46), que precisa de acesso/aplicação própria no Portal do Desenvolvedor. O dono vai criar.
 - Conferência (18/11/2026, menu "Conferência"; `src/conciliacao.js` + `src/rede-sync.js`, migração 16): VALOR EXATO
   (decisão do dono: diferença zero; se as inconsistências forem muitas, rever). Por loja e dia: crédito/débito CPlug × Rede
   (bruto aprovado); Pix CPlug × "PIX QR CODE RECEBIDO" no Itaú da loja; depósito: líquido do débito + crédito antecipado

@@ -1,6 +1,6 @@
 'use strict';
 
-// Rotina do Santander: busca o extrato dos últimos dias de cada conta (SANTANDER_CONTAS) e grava em Bancos
+// Rotina do Santander: busca o extrato dos últimos dias de cada conta (SANTANDER_CONTAS e, se houver, SANTANDER_2_CONTAS) e grava em Bancos
 // (mesma tabela e conciliação do OFX, sem duplicar). Agenda: a cada 3 horas, das 6h às 22h (Cuiabá), últimos 7 dias.
 // Só LÊ: não lança nada no Financeiro sozinho.
 
@@ -9,10 +9,8 @@ const santander = require('./santander');
 
 function createSantanderSync(db, bank, { env = process.env, requestImpl, log = console.log } = {}) {
   let running = null;
-  const configured = () => {
-    const c = santander.config(env);
-    return !!(c.clientId && c.clientSecret && c.pfxBase64 && c.accounts.length);
-  };
+  const complete = (c) => !!(c.clientId && c.clientSecret && c.pfxBase64 && c.accounts.length);
+  const configured = () => santander.configs(env).some(complete);
 
   async function run({ days = 7, kind = 'manual', user = 'Rotina Santander', startDate, endDate } = {}) {
     if (running) return { busy: true };
@@ -20,26 +18,37 @@ function createSantanderSync(db, bank, { env = process.env, requestImpl, log = c
     const start = startDate || T.addDays(end, -(Math.max(1, Math.min(90, Number(days) || 7)) - 1));
     const runId = Number(db.prepare("INSERT INTO sync_runs (source, kind, dates) VALUES ('santander', ?, ?)").run(kind, `${start},${end}`).lastInsertRowid);
     running = { id: runId };
-    const client = santander.createClient({ env, ...(requestImpl ? { requestImpl } : {}) });
+    const cfgs = santander.configs(env);
+    const multi = cfgs.length > 1;
+    const clients = [];
     const results = [];
     const problems = [];
     try {
-      if (!client.config.accounts.length) throw new santander.SantanderError('Falta a variável SANTANDER_CONTAS (agência.conta, ex.: 4316.13005206-3) no servidor.');
-      for (const acc of client.config.accounts) {
-        try {
-          const items = await client.statement(acc, start, end);
-          let bal = null;
-          try { bal = await client.balance(acc); } catch (e) { /* em produção o saldo costuma dar 422: segue só com o extrato */ }
-          const r = bank.importApi({
-            account: { bank_code: '033', bank_name: 'Santander', branch: acc.branch, number: acc.number, digit: acc.digit, label: acc.label },
-            transactions: items.map(santander.toTransaction),
-            periodStart: start, periodEnd: end,
-            balanceCents: bal ? bal.available_cents : null, balanceDate: bal && bal.available_cents !== null ? T.localDate() : null,
-            source: `API Santander (${start} a ${end})`, user,
-          });
-          results.push({ ...r, conta: acc.label, eventos: items.length, saldo_cents: bal ? bal.available_cents : null });
-        } catch (e) {
-          problems.push(`${acc.label}: ${e.message}`);
+      for (const cfg of cfgs) {
+        const client = santander.createClient({ cfg, ...(requestImpl ? { requestImpl } : {}) });
+        clients.push(client);
+        const tag = multi ? `${cfg.name}: ` : '';
+        if (!cfg.accounts.length) {
+          if (!multi) throw new santander.SantanderError(`Falta a variável ${cfg.prefix}CONTAS (agência.conta, ex.: 4316.13005206-3) no servidor.`);
+          problems.push(`${tag}falta a variável ${cfg.prefix}CONTAS (agência.conta, ex.: 4316.13005206-3)`);
+          continue;
+        }
+        for (const acc of cfg.accounts) {
+          try {
+            const items = await client.statement(acc, start, end);
+            let bal = null;
+            try { bal = await client.balance(acc); } catch (e) { /* em produção o saldo costuma dar 422: segue só com o extrato */ }
+            const r = bank.importApi({
+              account: { bank_code: '033', bank_name: 'Santander', branch: acc.branch, number: acc.number, digit: acc.digit, label: acc.label },
+              transactions: items.map(santander.toTransaction),
+              periodStart: start, periodEnd: end,
+              balanceCents: bal ? bal.available_cents : null, balanceDate: bal && bal.available_cents !== null ? T.localDate() : null,
+              source: `API Santander (${start} a ${end})`, user,
+            });
+            results.push({ ...r, conta: acc.label, eventos: items.length, saldo_cents: bal ? bal.available_cents : null });
+          } catch (e) {
+            problems.push(`${tag}${acc.label}: ${e.message}`);
+          }
         }
       }
       const status = problems.length ? (results.length ? 'parcial' : 'erro') : 'ok';
@@ -53,7 +62,7 @@ function createSantanderSync(db, bank, { env = process.env, requestImpl, log = c
     } finally {
       running = null;
     }
-    return { run: db.prepare('SELECT * FROM sync_runs WHERE id = ?').get(runId), results, problems, log: client.log.slice(0, 10) };
+    return { run: db.prepare('SELECT * FROM sync_runs WHERE id = ?').get(runId), results, problems, log: clients.flatMap((c) => c.log.slice(0, 10)) };
   }
 
   function due(now = new Date()) {

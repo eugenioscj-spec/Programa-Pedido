@@ -1875,21 +1875,28 @@ async function renderSantanderCard() {
   const box = $('#santander-card');
   if (!box) return;
   const st = await api('/api/admin/integracoes/santander');
-  const c = st.configured;
   const flag = (v, label, extra = '') => `<li>${v ? '✅' : '❌'} ${label}${extra}</li>`;
-  const ready = c.client_id && c.client_secret && c.cert && st.cert_check && st.cert_check.ok && c.contas.length;
+  const conns = st.conexoes || [st];
+  const okConn = (x) => x.configured.client_id && x.configured.client_secret && x.configured.cert && x.cert_check && x.cert_check.ok && x.configured.contas.length;
+  const ready = conns.some(okConn);
   const r = SANTANDER_RESULT;
   const statusName = { ok: 'OK', parcial: 'Parcial', erro: 'Erro', rodando: 'Rodando' };
+  const connHtml = (x) => {
+    const c = x.configured; const P = x.prefixo || 'SANTANDER_'; const m = (k) => `<span class="mono">${P}${k}</span>`;
+    return `${conns.length > 1 ? `<div class="small" style="margin-top:6px"><strong>${esc(x.nome)}</strong> (variáveis ${esc(P)}…)</div>` : ''}
+    <ul class="small" style="padding-left:18px;margin-top:4px">
+      ${flag(c.client_id, m('CLIENT_ID'))}${flag(c.client_secret, m('CLIENT_SECRET'))}
+      ${flag(c.cert && x.cert_check && x.cert_check.ok, `${m('CERT_PFX')} + ${m('CERT_SENHA')}`, x.cert_check && !x.cert_check.ok ? ` — <strong>${esc(x.cert_check.error)}</strong>` : c.cert ? ` — certificado abriu com a senha${x.cert_check && x.cert_check.subject ? `: ${esc(x.cert_check.subject)}` : ''}${x.cert_check && x.cert_check.valid_to ? `, vale até ${fmtDate(x.cert_check.valid_to, false)}` : ''}` : '')}
+      ${flag(c.contas.length, m('CONTAS'), c.contas.length ? ` — ${c.contas.map(esc).join(', ')}` : ' <strong>faltando</strong> (ex.: 4316.13005206-3)')}
+      ${flag(x.ambiente === 'producao', '<span class="mono">SANTANDER_AMBIENTE</span>', x.ambiente === 'producao' ? ' = producao' : ' = sandbox (para as contas reais, use producao)')}
+    </ul>`;
+  };
   box.innerHTML = `
     <h2 style="margin-top:0">Santander (extrato da conta)</h2>
     <p class="small muted">API oficial do Santander (Portal do Desenvolvedor), com o certificado e-CNPJ A1 da empresa. Só leitura. Ambiente: <strong>${st.ambiente === 'producao' ? 'produção' : 'teste (sandbox)'}</strong>.
-      Os lançamentos entram em <strong>Financeiro → Bancos</strong>, sem duplicar com os OFX.</p>
-    <ul class="small" style="padding-left:18px">
-      ${flag(c.client_id, '<span class="mono">SANTANDER_CLIENT_ID</span>')}${flag(c.client_secret, '<span class="mono">SANTANDER_CLIENT_SECRET</span>')}
-      ${flag(c.cert && st.cert_check && st.cert_check.ok, '<span class="mono">SANTANDER_CERT_PFX</span> + <span class="mono">SANTANDER_CERT_SENHA</span>', st.cert_check && !st.cert_check.ok ? ` — <strong>${esc(st.cert_check.error)}</strong>` : c.cert ? ` — certificado abriu com a senha${st.cert_check && st.cert_check.subject ? `: ${esc(st.cert_check.subject)}` : ''}${st.cert_check && st.cert_check.valid_to ? `, vale até ${fmtDate(st.cert_check.valid_to, false)}` : ''}` : '')}
-      ${flag(c.contas.length, '<span class="mono">SANTANDER_CONTAS</span>', c.contas.length ? ` — ${c.contas.map(esc).join(', ')}` : ' <strong>faltando</strong> (ex.: 4316.13005206-3)')}
-      ${flag(st.ambiente === 'producao', '<span class="mono">SANTANDER_AMBIENTE</span>', st.ambiente === 'producao' ? ' = producao' : ' = sandbox (para as contas reais, use producao)')}
-    </ul>
+      Os lançamentos entram em <strong>Financeiro → Bancos</strong>, sem duplicar com os OFX.
+      Para uma conta de outro CNPJ (ex.: a filial), com outra aplicação no portal, use as mesmas variáveis com <span class="mono">SANTANDER_2_</span>.</p>
+    ${conns.map(connHtml).join('')}
     <div class="row">
       <div class="field"><label>Período</label><select id="sant-days"><option value="3">últimos 3 dias</option><option value="7" selected>últimos 7 dias</option><option value="30">últimos 30 dias</option><option value="60">últimos 60 dias</option></select></div>
       <div class="field"><label>&nbsp;</label><button id="btn-sant" ${ready ? '' : 'disabled'}>Buscar extrato agora</button></div>

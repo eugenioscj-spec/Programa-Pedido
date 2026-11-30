@@ -12,6 +12,8 @@
 //   SANTANDER_CLIENT_ID, SANTANDER_CLIENT_SECRET, SANTANDER_AMBIENTE (sandbox | producao),
 //   SANTANDER_CERT_PFX (o arquivo .pfx do e-CNPJ A1 em base64), SANTANDER_CERT_SENHA,
 //   SANTANDER_CONTAS (agência.conta separadas por vírgula, ex.: 4316.13005206-3).
+// 2ª conexão (outra aplicação no portal, ex.: a filial): as mesmas variáveis com SANTANDER_2_ (CLIENT_ID, CLIENT_SECRET,
+//   CERT_PFX, CERT_SENHA, CONTAS; AMBIENTE opcional).
 // Só LÊ. Nunca movimenta a conta.
 
 const https = require('node:https');
@@ -39,17 +41,29 @@ function parseAccount(raw) {
   return { id: `${branch}.${all.padStart(12, '0')}`, branch, number, digit, label: `${branch} / ${number.replace(/^0+/, '')}-${digit}` };
 }
 
-function config(env = process.env) {
-  const ambiente = /prod/i.test(env.SANTANDER_AMBIENTE || '') ? 'producao' : 'sandbox';
+// prefix 'SANTANDER_' = 1ª conexão (aplicação da matriz); 'SANTANDER_2_' = 2ª conexão (outra aplicação no portal, ex.: a
+// filial, que tem CNPJ próprio). Ambiente e endereços da 2ª, se não informados, vêm da 1ª.
+function config(env = process.env, prefix = 'SANTANDER_') {
+  const v = (k) => env[`${prefix}${k}`];
+  const shared = (k) => (v(k) !== undefined && v(k) !== '' ? v(k) : env[`SANTANDER_${k}`]);
+  const ambiente = /prod/i.test(shared('AMBIENTE') || '') ? 'producao' : 'sandbox';
   return {
+    prefix, name: prefix === 'SANTANDER_' ? 'Conexão 1' : `Conexão ${prefix.replace(/\D/g, '') || '2'}`,
     ambiente,
-    clientId: clean(env.SANTANDER_CLIENT_ID), clientSecret: clean(env.SANTANDER_CLIENT_SECRET),
-    pfxBase64: String(env.SANTANDER_CERT_PFX || '').replace(/-----[^-]+-----/g, '').replace(/\s+/g, ''),
-    senha: env.SANTANDER_CERT_SENHA || '',
-    tokenUrl: clean(env.SANTANDER_URL_TOKEN) || URLS[ambiente].token,
-    api: (clean(env.SANTANDER_URL_API) || URLS[ambiente].api).replace(/\/+$/, ''),
-    accounts: String(env.SANTANDER_CONTAS || '').split(/[,;]+/).map(parseAccount).filter(Boolean),
+    clientId: clean(v('CLIENT_ID')), clientSecret: clean(v('CLIENT_SECRET')),
+    pfxBase64: String(v('CERT_PFX') || '').replace(/-----[^-]+-----/g, '').replace(/\s+/g, ''),
+    senha: v('CERT_SENHA') || '',
+    tokenUrl: clean(shared('URL_TOKEN')) || URLS[ambiente].token,
+    api: (clean(shared('URL_API')) || URLS[ambiente].api).replace(/\/+$/, ''),
+    accounts: String(v('CONTAS') || '').split(/[,;]+/).map(parseAccount).filter(Boolean),
   };
+}
+
+// Todas as conexões: a 1ª sempre; a 2ª só se alguma variável SANTANDER_2_* existir.
+function configs(env = process.env) {
+  const list = [config(env, 'SANTANDER_')];
+  if (Object.keys(env).some((k) => k.startsWith('SANTANDER_2_') && clean(env[k]))) list.push(config(env, 'SANTANDER_2_'));
+  return list;
 }
 
 // Abre o .pfx do e-CNPJ A1. Muitos certificados ICP-Brasil vêm com criptografia antiga (RC2/3DES) que o Node recusa
@@ -130,13 +144,14 @@ function httpsCall({ url, method = 'GET', headers = {}, body, tlsOptions = {}, t
   });
 }
 
-function createClient({ env = process.env, requestImpl = httpsCall } = {}) {
-  const cfg = config(env);
+function createClient({ env = process.env, prefix = 'SANTANDER_', cfg: given, requestImpl = httpsCall } = {}) {
+  const cfg = given || config(env, prefix);
+  const P = cfg.prefix || 'SANTANDER_';
   const log = [];
   let tlsOptions = null;
   async function call(opts, what) {
-    if (!cfg.clientId || !cfg.clientSecret) throw new SantanderError('Faltam as variáveis SANTANDER_CLIENT_ID e SANTANDER_CLIENT_SECRET no servidor.');
-    if (!cfg.pfxBase64) throw new SantanderError('Falta a variável SANTANDER_CERT_PFX (o certificado e-CNPJ A1 em base64) no servidor.');
+    if (!cfg.clientId || !cfg.clientSecret) throw new SantanderError(`Faltam as variáveis ${P}CLIENT_ID e ${P}CLIENT_SECRET no servidor.`);
+    if (!cfg.pfxBase64) throw new SantanderError(`Falta a variável ${P}CERT_PFX (o certificado e-CNPJ A1 em base64) no servidor.`);
     if (!tlsOptions) {
       try { tlsOptions = openPfx(cfg.pfxBase64, cfg.senha).tls; } catch (e) { throw new SantanderError(`Certificado: ${e.message}`); }
     }
@@ -145,7 +160,7 @@ function createClient({ env = process.env, requestImpl = httpsCall } = {}) {
       r = await requestImpl({ ...opts, tlsOptions });
     } catch (e) {
       const m = String(e.message || '');
-      if (/mac verify|bad decrypt|password/i.test(m)) throw new SantanderError('A senha do certificado (SANTANDER_CERT_SENHA) não confere.');
+      if (/mac verify|bad decrypt|password/i.test(m)) throw new SantanderError(`A senha do certificado (${P}CERT_SENHA) não confere.`);
       throw new SantanderError(`Não consegui conectar ao Santander (${what}: ${e.code || m}).`);
     }
     let body;
@@ -224,4 +239,4 @@ function toTransaction(t) {
   };
 }
 
-module.exports = { createClient, config, certCheck, openPfx, parseAccount, toTransaction, isoDate, httpsCall, SantanderError, URLS };
+module.exports = { createClient, config, configs, certCheck, openPfx, parseAccount, toTransaction, isoDate, httpsCall, SantanderError, URLS };

@@ -1113,11 +1113,13 @@ function createApp(db, { testMode = false } = {}) {
   const santander = require('./santander');
   let santanderLast = null;
   admin.get('/integracoes/santander', (req, res) => {
-    const c = santander.config();
-    res.json({
-      ambiente: c.ambiente,
+    const conexoes = santander.configs().map((c) => ({
+      nome: c.name, prefixo: c.prefix, ambiente: c.ambiente,
       configured: { client_id: !!c.clientId, client_secret: !!c.clientSecret, cert: !!c.pfxBase64, senha: !!c.senha, contas: c.accounts.map((a) => a.label) },
       cert_check: c.pfxBase64 ? santander.certCheck(c) : null,
+    }));
+    res.json({
+      ...conexoes[0], conexoes,
       auto: db.prepare("SELECT value FROM settings WHERE key = 'santander_auto'").get()?.value !== '0',
       runs: db.prepare("SELECT * FROM sync_runs WHERE source = 'santander' ORDER BY id DESC LIMIT 10").all(),
       has_diagnostic: !!santanderLast,
