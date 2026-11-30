@@ -70,7 +70,13 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
   Plano do dono: tirar a GELARE da consultoria (copiar as variáveis de lá para cá + as 2 contas Santander das lojas) e,
   na consultoria, trocar pelos dados da cliente (Armazém) na reunião.
   30/11/2026: 2ª conexão pronta (variáveis SANTANDER_2_CLIENT_ID/SECRET/CERT_PFX/CERT_SENHA/CONTAS; ambiente herda da 1ª)
-  para a conta da FILIAL (CNPJ 0002-46), que precisa de acesso/aplicação própria no Portal do Desenvolvedor. O dono vai criar.
+  para a conta da FILIAL (CNPJ 0002-46), com aplicação própria no portal ("Loja-02").
+  30/11/2026: AS DUAS CONTAS FUNCIONANDO. A matriz usa a API exclusiva "Saldo e Extrato v1" (contratada); a filial só tem a
+  "Saldo e Extrato" comum = API v2 (coleção Postman OPEN API V2): GET .../bank_account_information/v2/banks/90400888000142/
+  statements?dateInitial&dateFinal&_offset&_limit&account_number=<conta+dígito em 12 dígitos>&branch_code=<agência>; saldo v2
+  funciona (v1 dá 422). O sistema tenta a v1 e, no 401/403, passa sozinho para a v2 (SANTANDER_VERSAO/SANTANDER_2_VERSAO força).
+  A aplicação da matriz NÃO lê a conta da filial (422 "conta não pertence ao documento"). transactionId da v2 é sequencial
+  por consulta (0,1,2…): não é identificador estável (a deduplicação por dia+valor do bank.js resolve).
 - Conferência (18/11/2026, menu "Conferência"; `src/conciliacao.js` + `src/rede-sync.js`, migração 16): VALOR EXATO
   (decisão do dono: diferença zero; se as inconsistências forem muitas, rever). Por loja e dia: crédito/débito CPlug × Rede
   (bruto aprovado); Pix CPlug × "PIX QR CODE RECEBIDO" no Itaú da loja; depósito: líquido do débito + crédito antecipado

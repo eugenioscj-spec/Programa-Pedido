@@ -181,7 +181,7 @@ test('Santander: aplicação sem a v1 (exclusiva) → 401 → passa sozinha para
   const r = await createSantanderSync(db, createBank(db), { env, requestImpl: fake, log: () => {} }).run({ startDate: '2026-11-01', endDate: '2026-11-07' });
   assert.deepEqual(r.problems, []);
   assert.deepEqual(r.results.map((x) => [x.conta, x.new]), [['4168 / 13006526-8', 2]]);
-  assert.deepEqual(v2seen.slice(0, 2), ['130065268', '13006526'], 'tenta conta+dígito e depois sem dígito');
+  assert.deepEqual(v2seen.slice(0, 3), ['000130065268', '130065268', '13006526'], 'tenta 12 dígitos, conta+dígito e sem dígito');
   const tar = db.prepare("SELECT amount_cents, posted_date AS date FROM bank_transactions WHERE description LIKE 'TARIFA%'").get();
   assert.deepEqual(tar, { amount_cents: -1250, date: '2026-11-04' });
   // versão fixa em v1: não troca

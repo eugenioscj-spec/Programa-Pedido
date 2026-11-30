@@ -220,12 +220,12 @@ function createClient({ env = process.env, prefix = 'SANTANDER_', cfg: given, re
   const listOf = (body) => (body && (body._content || body.content || body.data || body.statements || body.transactions)) || [];
 
   // Extrato na v2 ("Saldo e Extrato" comum): GET /v2/banks/{CNPJ do Santander}/statements?dateInitial&dateFinal
-  // &branch_code=AGÊNCIA&account_number=CONTA&_offset&_limit. A forma do número da conta não está documentada:
-  // tenta conta+dígito, conta sem dígito e conta com 12 dígitos; guarda a que funcionou.
+  // &branch_code=AGÊNCIA&account_number=CONTA&_offset&_limit. Conta com dígito em 12 dígitos (ex.: 000130065268; as
+  // outras formas dão 400 "Required parameter missing"); as alternativas ficam de reserva. Guarda a que funcionou.
   async function statementV2(account, startDate, endDate, limit) {
     const all = `${account.number}${account.digit}`;
     const forms = v2Params.has(account.id) ? [v2Params.get(account.id)]
-      : [...new Set([all.replace(/^0+/, ''), account.number.replace(/^0+/, ''), all.padStart(12, '0')])];
+      : [...new Set([all.padStart(12, '0'), all.replace(/^0+/, ''), account.number.replace(/^0+/, '')])]; // em produção (30/11) valeu a de 12 dígitos
     let last = null;
     for (const num of forms) {
       const items = [];
