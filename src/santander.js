@@ -8,6 +8,9 @@
 //            resposta: _content[] com transactionDate (dd/mm/aaaa), transactionName, historicComplement,
 //            amount (sempre positivo) e creditDebitType (CREDITO | DEBITO)
 //   saldo:   GET .../banks/0033/balances/{agência.conta} (em produção deu 422; quando falha, segue só com o extrato)
+// v2 ("Saldo e Extrato" comum, sem contratar com o gerente; coleção Postman OPEN API V2 do portal):
+//   GET .../bank_account_information/v2/banks/90400888000142/statements?dateInitial&dateFinal&_offset&_limit
+//       &account_number=CONTA&branch_code=AGÊNCIA   (SANTANDER_VERSAO / SANTANDER_2_VERSAO = v1 | v2; vazio = automático)
 // Variáveis (as mesmas da consultoria, para copiar de um Render para o outro):
 //   SANTANDER_CLIENT_ID, SANTANDER_CLIENT_SECRET, SANTANDER_AMBIENTE (sandbox | producao),
 //   SANTANDER_CERT_PFX (o arquivo .pfx do e-CNPJ A1 em base64), SANTANDER_CERT_SENHA,
@@ -24,6 +27,7 @@ const URLS = {
   producao: { token: 'https://trust-open.api.santander.com.br/auth/oauth/v2/token', api: 'https://trust-open.api.santander.com.br/bank_account_information/v1' },
 };
 const BANK = '0033';
+const BANK_CNPJ = '90400888000142'; // a v2 usa o CNPJ do Santander no lugar do código 0033
 
 class SantanderError extends Error {}
 
@@ -56,6 +60,9 @@ function config(env = process.env, prefix = 'SANTANDER_') {
     tokenUrl: clean(shared('URL_TOKEN')) || URLS[ambiente].token,
     api: (clean(shared('URL_API')) || URLS[ambiente].api).replace(/\/+$/, ''),
     accounts: String(v('CONTAS') || '').split(/[,;]+/).map(parseAccount).filter(Boolean),
+    // versão da API: v1 = "Saldo e Extrato v1" (exclusiva, contratada com o gerente); v2 = "Saldo e Extrato" comum
+    // (Open API V2). Vazio = automático: tenta a v1 e, se o banco recusar (401/403), passa para a v2.
+    version: /^v?2$/i.test(clean(v('VERSAO'))) ? 'v2' : /^v?1$/i.test(clean(v('VERSAO'))) ? 'v1' : 'auto',
   };
 }
 
@@ -196,22 +203,69 @@ function createClient({ env = process.env, prefix = 'SANTANDER_', cfg: given, re
   const errText = (r) => (r.body && typeof r.body === 'object' ? (r.body.message || r.body.detail || (Array.isArray(r.body._errors) && r.body._errors[0] && (r.body._errors[0]._message || r.body._errors[0].message)) || '') : String(r.body || '').slice(0, 200));
 
   async function balance(account) {
-    const r = await call({ url: `${cfg.api}/banks/${BANK}/balances/${account.id}`, headers: await headers() }, 'saldo');
+    const r = version === 'v2'
+      ? await call({ url: `${apiV2}/banks/${BANK_CNPJ}/balances/${account.id}`, headers: await headers() }, 'saldo v2')
+      : await call({ url: `${cfg.api}/banks/${BANK}/balances/${account.id}`, headers: await headers() }, 'saldo');
     if (r.status >= 400) throw new SantanderError(`saldo: resposta ${r.status}${errText(r) ? ` (${errText(r)})` : ''}`);
-    const b = r.body || {};
+    const b = (r.body && (r.body.data || r.body)) || {};
     const n = (v) => (v === null || v === undefined || v === '' ? null : Math.round(Number(String(v).replace(',', '.')) * 100));
     return { available_cents: n(b.availableAmount), auto_invest_cents: n(b.automaticallyInvestedAmount), blocked_cents: n(b.blockedAmount) };
   }
 
+  const apiV2 = cfg.api.replace(/\/v1$/, '/v2');
+  let version = cfg.version === 'v2' ? 'v2' : 'v1';
+  const v2Params = new Map(); // conta → forma do número que o banco aceitou na v2
+
+  // Lista de lançamentos de uma resposta (v1: _content; v2/Open Finance: _content, content ou data).
+  const listOf = (body) => (body && (body._content || body.content || body.data || body.statements || body.transactions)) || [];
+
+  // Extrato na v2 ("Saldo e Extrato" comum): GET /v2/banks/{CNPJ do Santander}/statements?dateInitial&dateFinal
+  // &branch_code=AGÊNCIA&account_number=CONTA&_offset&_limit. A forma do número da conta não está documentada:
+  // tenta conta+dígito, conta sem dígito e conta com 12 dígitos; guarda a que funcionou.
+  async function statementV2(account, startDate, endDate, limit) {
+    const all = `${account.number}${account.digit}`;
+    const forms = v2Params.has(account.id) ? [v2Params.get(account.id)]
+      : [...new Set([all.replace(/^0+/, ''), account.number.replace(/^0+/, ''), all.padStart(12, '0')])];
+    let last = null;
+    for (const num of forms) {
+      const items = [];
+      let prevFirst = null;
+      let ok = true;
+      for (let page = 1; page <= 100; page += 1) {
+        const qs = new URLSearchParams({ dateInitial: startDate, dateFinal: endDate, _offset: String(page), _limit: String(limit), account_number: num, branch_code: account.branch });
+        const r = await call({ url: `${apiV2}/banks/${BANK_CNPJ}/statements?${qs}`, headers: await headers() }, 'extrato v2');
+        if (r.status >= 400) { last = r; ok = false; break; }
+        const list = listOf(r.body);
+        if (!Array.isArray(list) || !list.length) break;
+        const first = JSON.stringify(list[0]);
+        if (first === prevFirst) break;
+        prevFirst = first;
+        items.push(...list);
+        const next = r.body && r.body._pageable && r.body._pageable._next;
+        if (list.length < limit && !next) break;
+      }
+      if (ok) { v2Params.set(account.id, num); return items; }
+      if (last.status === 401 || last.status === 403) break; // permissão: outra forma do número não resolve
+    }
+    throw new SantanderError(`O Santander respondeu ${last.status} no extrato (v2) da conta ${account.label}${errText(last) ? `: ${errText(last)}` : ''}.`);
+  }
+
   // Lançamentos de um período, página a página (para quando a página vier repetida ou incompleta).
   async function statement(account, startDate, endDate, { limit = 50 } = {}) {
+    if (version === 'v2') return statementV2(account, startDate, endDate, limit);
     const items = [];
     let prevFirst = null;
     for (let page = 1; page <= 100; page += 1) {
       const qs = new URLSearchParams({ initialDate: startDate, finalDate: endDate, _limit: String(limit), _offset: String(page) });
       const r = await call({ url: `${cfg.api}/transactions/${account.id}?${qs}`, headers: await headers() }, 'extrato');
-      if (r.status >= 400) throw new SantanderError(`O Santander respondeu ${r.status} no extrato da conta ${account.label}${errText(r) ? `: ${errText(r)}` : ''}.`);
-      const list = (r.body && (r.body._content || r.body.content || r.body.data)) || [];
+      if (r.status >= 400) {
+        if (page === 1 && cfg.version === 'auto' && (r.status === 401 || r.status === 403)) {
+          version = 'v2'; // a aplicação não tem a v1 (exclusiva): usa a "Saldo e Extrato" comum
+          return statementV2(account, startDate, endDate, limit);
+        }
+        throw new SantanderError(`O Santander respondeu ${r.status} no extrato da conta ${account.label}${errText(r) ? `: ${errText(r)}` : ''}.`);
+      }
+      const list = listOf(r.body);
       if (!Array.isArray(list) || !list.length) break;
       const first = JSON.stringify(list[0]);
       if (first === prevFirst) break; // o banco ignorou a paginação: não repete
@@ -223,7 +277,7 @@ function createClient({ env = process.env, prefix = 'SANTANDER_', cfg: given, re
     return items;
   }
 
-  return { config: cfg, getToken, balance, statement, log };
+  return { config: cfg, getToken, balance, statement, log, version: () => version };
 }
 
 // "21/11/2026" ou "2026-11-21" → "2026-11-21"
@@ -237,11 +291,12 @@ function isoDate(v) {
 
 // Lançamento do Santander → linha do extrato do sistema (o mesmo formato do OFX).
 function toTransaction(t) {
-  const value = Math.round(Number(String(t.amount ?? '').replace(',', '.')) * 100);
-  const date = isoDate(t.transactionDate || t.accountingDate || t.date);
+  const amt = t.amount !== undefined && t.amount !== null && typeof t.amount === 'object' ? t.amount.amount : (t.amount ?? (t.transactionAmount && t.transactionAmount.amount));
+  const value = Math.round(Number(String(amt ?? '').replace(',', '.')) * 100);
+  const date = isoDate(t.transactionDate || t.transactionDateTime || t.bookingDate || t.accountingDate || t.date);
   if (!date || !Number.isFinite(value) || value === 0) return null;
   const debit = /^D/i.test(String(t.creditDebitType || t.type || ''));
-  const description = `${t.transactionName || ''} ${t.historicComplement || ''}`.replace(/\s+/g, ' ').trim() || 'Lançamento';
+  const description = `${t.transactionName || t.description || ''} ${t.historicComplement || t.partieName || ''}`.replace(/\s+/g, ' ').trim() || 'Lançamento';
   return {
     fitid: t.transactionId || t.documentNumber ? `santander:${t.transactionId || t.documentNumber}` : null,
     date, amount_cents: (debit ? -1 : 1) * Math.abs(value), description, trntype: debit ? 'DEBIT' : 'CREDIT',

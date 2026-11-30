@@ -96,7 +96,7 @@ test('Santander: 2ª conexão (SANTANDER_2_*, ex.: a filial) com outra aplicaç�
   const env = { SANTANDER_CLIENT_ID: 'cid', SANTANDER_CLIENT_SECRET: 'sec', SANTANDER_AMBIENTE: 'producao',
     SANTANDER_CERT_PFX: ENV.SANTANDER_CERT_PFX, SANTANDER_CERT_SENHA: 'x', SANTANDER_CONTAS: '4316.13005206-3',
     SANTANDER_2_CLIENT_ID: 'cid2', SANTANDER_2_CLIENT_SECRET: 'sec2', SANTANDER_2_CERT_PFX: pfx2, SANTANDER_2_CERT_SENHA: 'y',
-    SANTANDER_2_CONTAS: '4316.13004227-7, 9999.1-1' };
+    SANTANDER_2_CONTAS: '4316.13004227-7, 9999.1-1', SANTANDER_2_VERSAO: 'v1' };
   assert.deepEqual(santander.configs(env).map((c) => [c.name, c.clientId, c.ambiente, c.accounts.length]),
     [['Conexão 1', 'cid', 'producao', 1], ['Conexão 2', 'cid2', 'producao', 2]]);
   assert.equal(santander.configs({ SANTANDER_CLIENT_ID: 'a' }).length, 1, 'sem SANTANDER_2_*, só uma conexão');
@@ -156,4 +156,35 @@ test('Santander: baixa só a parte pública do certificado (.cer em Base64) para
     s.close();
     for (const k of Object.keys(process.env)) if (!(k in keep)) delete process.env[k];
   }
+});
+
+test('Santander: aplicação sem a v1 (exclusiva) → 401 → passa sozinha para a "Saldo e Extrato" v2', { skip: !hasOpenssl && 'sem openssl' }, async () => {
+  const db = openDatabase(':memory:');
+  const env = { ...ENV, SANTANDER_CONTAS: '4168.13006526-8' };
+  const v2seen = [];
+  const fake = async (o) => {
+    if (o.url === santander.URLS.producao.token) return { status: 200, text: '{"access_token":"tok"}' };
+    const u = new URL(o.url);
+    if (u.pathname.includes('/v1/transactions/')) return { status: 401, text: '{"httpStatus":"Unauthorized","errorCode":401}' };
+    if (u.pathname.includes('/balances/')) return { status: 422, text: '{}' };
+    assert.equal(u.pathname, '/bank_account_information/v2/banks/90400888000142/statements');
+    assert.equal(u.searchParams.get('branch_code'), '4168');
+    assert.equal(u.searchParams.get('dateInitial'), '2026-11-01');
+    v2seen.push(u.searchParams.get('account_number'));
+    if (u.searchParams.get('account_number') !== '13006526') return { status: 422, text: '{"_errors":[{"_message":"Conta inválida"}]}' };
+    const page = Number(u.searchParams.get('_offset'));
+    return { status: 200, text: JSON.stringify({ _content: page === 1 ? [
+      tx('03/11/2026', 120, 'CREDITO', 'PIX RECEBIDO', 'CLIENTE'),
+      { transactionId: 'abc1', transactionDateTime: '2026-11-04T10:00:00Z', creditDebitType: 'DEBITO', transactionName: 'TARIFA', transactionAmount: { amount: '12.50', currency: 'BRL' } },
+    ] : [] }) };
+  };
+  const r = await createSantanderSync(db, createBank(db), { env, requestImpl: fake, log: () => {} }).run({ startDate: '2026-11-01', endDate: '2026-11-07' });
+  assert.deepEqual(r.problems, []);
+  assert.deepEqual(r.results.map((x) => [x.conta, x.new]), [['4168 / 13006526-8', 2]]);
+  assert.deepEqual(v2seen.slice(0, 2), ['130065268', '13006526'], 'tenta conta+dígito e depois sem dígito');
+  const tar = db.prepare("SELECT amount_cents, posted_date AS date FROM bank_transactions WHERE description LIKE 'TARIFA%'").get();
+  assert.deepEqual(tar, { amount_cents: -1250, date: '2026-11-04' });
+  // versão fixa em v1: não troca
+  const r1 = await createSantanderSync(db, createBank(db), { env: { ...env, SANTANDER_VERSAO: 'v1' }, requestImpl: fake, log: () => {} }).run({ startDate: '2026-11-01', endDate: '2026-11-07' });
+  assert.match(r1.problems.join(' '), /401/);
 });
