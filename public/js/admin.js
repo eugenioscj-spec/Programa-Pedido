@@ -1887,6 +1887,7 @@ async function renderSantanderCard() {
     <ul class="small" style="padding-left:18px;margin-top:4px">
       ${flag(c.client_id, m('CLIENT_ID'))}${flag(c.client_secret, m('CLIENT_SECRET'))}
       ${flag(c.cert && x.cert_check && x.cert_check.ok, `${m('CERT_PFX')} + ${m('CERT_SENHA')}`, x.cert_check && !x.cert_check.ok ? ` — <strong>${esc(x.cert_check.error)}</strong>` : c.cert ? ` — certificado abriu com a senha${x.cert_check && x.cert_check.subject ? `: ${esc(x.cert_check.subject)}` : ''}${x.cert_check && x.cert_check.valid_to ? `, vale até ${fmtDate(x.cert_check.valid_to, false)}` : ''}` : '')}
+      ${x.cert_check && x.cert_check.ok ? `<li style="list-style:none;margin:2px 0 4px -18px"><a class="btn btn-secondary btn-sm" href="/api/admin/integracoes/santander/certificado-publico?c=${conns.indexOf(x) + 1}">Baixar certificado público (.cer) para o portal</a></li>` : ''}
       ${flag(c.contas.length, m('CONTAS'), c.contas.length ? ` — ${c.contas.map(esc).join(', ')}` : ' <strong>faltando</strong> (ex.: 4316.13005206-3)')}
       ${flag(x.ambiente === 'producao', '<span class="mono">SANTANDER_AMBIENTE</span>', x.ambiente === 'producao' ? ' = producao' : ' = sandbox (para as contas reais, use producao)')}
     </ul>`;

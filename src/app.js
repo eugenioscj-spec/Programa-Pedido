@@ -1135,6 +1135,16 @@ function createApp(db, { testMode = false } = {}) {
     db.prepare("INSERT INTO settings (key, value) VALUES ('santander_auto', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(req.body?.auto ? '1' : '0');
     res.json({ auto: !!req.body?.auto });
   });
+  // Parte pública do e-CNPJ (arquivo .cer em Base64) para enviar ao Portal do Desenvolvedor. Sem a chave privada.
+  admin.get('/integracoes/santander/certificado-publico', (req, res) => {
+    const list = santander.configs();
+    const cfg = list[Math.max(0, Math.min(list.length - 1, (Number(req.query.c) || 1) - 1))];
+    let pub;
+    try { pub = santander.publicCert(cfg); } catch (e) { throw new BusinessError(e.message); }
+    const nome = String(pub.subject || 'certificado').split(':')[0].normalize('NFD').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'certificado';
+    res.attachment(`${nome}.cer`);
+    res.type('application/x-x509-ca-cert').send(pub.pem);
+  });
   admin.get('/integracoes/santander/diagnostico', (req, res) => {
     if (!santanderLast) throw new BusinessError('Faça uma busca antes.');
     res.attachment('diagnostico-santander.json');

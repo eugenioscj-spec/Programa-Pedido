@@ -92,7 +92,8 @@ function openPfx(pfxBase64, senha) {
       const chain = [leaf, ...certBags.filter((b) => b !== leaf)];
       pem = { key: forge.pki.privateKeyToPem(key), cert: chain.map((b) => forge.pki.certificateToPem(b.cert)).join('') };
       const cn = leaf.cert.subject.getField('CN');
-      info = { subject: cn ? cn.value : null, validTo: leaf.cert.validity.notAfter.toISOString().slice(0, 10) };
+      info = { subject: cn ? cn.value : null, validTo: leaf.cert.validity.notAfter.toISOString().slice(0, 10),
+        publicPem: forge.pki.certificateToPem(leaf.cert) };
     }
   } catch (e) {
     if (e instanceof SantanderError) throw e;
@@ -109,6 +110,14 @@ function openPfx(pfxBase64, senha) {
     if (/mac verify|password|bad decrypt/i.test(e.message)) throw new SantanderError('a senha do certificado não confere');
     throw new SantanderError('o arquivo do certificado não abriu (confira se o texto em base64 foi colado inteiro)');
   }
+}
+
+// Só a parte PÚBLICA do certificado (o ".CER em Base64" que o Portal do Desenvolvedor pede). Não leva a chave privada.
+function publicCert(cfg) {
+  if (!cfg.pfxBase64) throw new SantanderError(`Falta a variável ${cfg.prefix || 'SANTANDER_'}CERT_PFX no servidor.`);
+  const o = openPfx(cfg.pfxBase64, cfg.senha);
+  if (!o.publicPem) throw new SantanderError('Não consegui separar a parte pública deste certificado.');
+  return { pem: o.publicPem.replace(/\r\n/g, '\n'), subject: o.subject || null, validTo: o.validTo || null };
 }
 
 // Confere se o certificado abre com a senha (sem mostrar nada sigiloso).
@@ -239,4 +248,4 @@ function toTransaction(t) {
   };
 }
 
-module.exports = { createClient, config, configs, certCheck, openPfx, parseAccount, toTransaction, isoDate, httpsCall, SantanderError, URLS };
+module.exports = { createClient, config, configs, certCheck, publicCert, openPfx, parseAccount, toTransaction, isoDate, httpsCall, SantanderError, URLS };

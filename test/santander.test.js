@@ -124,3 +124,36 @@ test('Santander: 2ª conexão (SANTANDER_2_*, ex.: a filial) com outra aplicaç�
   const certs = new Set(seen.map((o) => o.tlsOptions.key));
   assert.equal(certs.size, 2, 'cada conexão com o próprio certificado');
 });
+
+test('Santander: baixa só a parte pública do certificado (.cer em Base64) para o portal, sem a chave privada', { skip: !hasOpenssl && 'sem openssl' }, async () => {
+  const b64 = legacyPfx('certa');
+  const pub = santander.publicCert(santander.config({ SANTANDER_CERT_PFX: b64, SANTANDER_CERT_SENHA: 'certa' }));
+  assert.match(pub.pem, /^-----BEGIN CERTIFICATE-----\n[\s\S]+\n-----END CERTIFICATE-----\n?$/);
+  assert.doesNotMatch(pub.pem, /PRIVATE KEY/);
+  const x = new (require('node:crypto').X509Certificate)(pub.pem);
+  assert.match(x.subject, /GELARE/);
+  assert.throws(() => santander.publicCert(santander.config({ SANTANDER_CERT_PFX: b64, SANTANDER_CERT_SENHA: 'errada' })), /senha/);
+  // pela tela (rota do painel), para a 2ª conexão
+  const { hashPassword } = require('../src/auth');
+  const { createApp } = require('../src/app');
+  const db = openDatabase(':memory:');
+  db.prepare("INSERT INTO admins (email, name, password_hash, role) VALUES ('m@x.com', 'Dono', ?, 'master')").run(hashPassword('senha-123456'));
+  const keep = { ...process.env };
+  Object.assign(process.env, { SANTANDER_CERT_PFX: legacyPfx('a'), SANTANDER_CERT_SENHA: 'a', SANTANDER_2_CERT_PFX: b64, SANTANDER_2_CERT_SENHA: 'certa' });
+  const s = await new Promise((resolve) => { const srv = createApp(db).listen(0, () => resolve(srv)); });
+  try {
+    const base = `http://127.0.0.1:${s.address().port}`;
+    const login = await fetch(`${base}/api/admin/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'm@x.com', senha: 'senha-123456' }) });
+    const cookie = login.headers.get('set-cookie').split(';')[0];
+    const st = await (await fetch(`${base}/api/admin/integracoes/santander`, { headers: { cookie } })).json();
+    assert.equal(st.conexoes.length, 2);
+    const r = await fetch(`${base}/api/admin/integracoes/santander/certificado-publico?c=2`, { headers: { cookie } });
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('content-disposition'), /gelare-loja-mt01-ltda\.cer/);
+    const body = await r.text();
+    assert.equal(body, pub.pem);
+  } finally {
+    s.close();
+    for (const k of Object.keys(process.env)) if (!(k in keep)) delete process.env[k];
+  }
+});
