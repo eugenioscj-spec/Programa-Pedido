@@ -3255,7 +3255,21 @@ async function renderBanks() {
           <td class="nowrap"><button class="btn-secondary btn-sm" data-bk-save="${a.id}">Salvar nome</button>
             <button class="btn-secondary btn-sm" data-bk-toggle="${a.id}" data-active="${a.active}">${a.active ? 'Desativar' : 'Ativar'}</button></td>
         </tr>`).join('')}</tbody>
-    </table></div></div>` : ''}
+    </table></div></div>
+    <div class="card">
+      <h2>Exportar extrato</h2>
+      <p class="small muted">Gera o extrato com os lançamentos que o sistema recebeu do banco (pela conexão automática ou pelos OFX) para mandar ao contador.
+        O <strong>OFX</strong> é o formato que os sistemas contábeis importam (uma conta por arquivo). Não substitui o extrato oficial do banco.</p>
+      <div class="row">
+        <div class="field"><label>Conta</label><select id="bx-conta"><option value="">Todas as contas</option>${accounts.filter((a) => a.active).map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></div>
+        <div class="field"><label>Período</label><select id="bx-preset"><option value="last">Mês passado</option><option value="this">Este mês</option><option value="custom">Escolher datas</option></select></div>
+        <div class="field"><label>De</label><input type="date" id="bx-from"></div>
+        <div class="field"><label>Até</label><input type="date" id="bx-to"></div>
+        <div class="field"><label>Formato</label><select id="bx-fmt"><option value="xlsx">Excel (.xlsx)</option><option value="pdf">PDF</option><option value="ofx">OFX (sistema contábil)</option><option value="csv">CSV</option></select></div>
+        <div class="field"><label>&nbsp;</label><button id="bx-go">Baixar</button></div>
+      </div>
+      <div class="small muted" id="bx-msg"></div>
+    </div>` : ''}
     <div class="card">
       <div class="section-head"><h2>Conciliação ${pendingCount ? `<span class="tag tag-low">${pendingCount} pendente(s)</span>` : '<span class="tag tag-ok">tudo conciliado</span>'}</h2></div>
       <form class="row" id="bk-filter">
@@ -3313,6 +3327,29 @@ async function renderBanks() {
   const reload = () => guard(renderBanks);
   const count = () => { const el = $('#bk-count'); if (el) el.textContent = BK.selected.size ? `${BK.selected.size} selecionado(s)` : ''; };
   count();
+  if ($('#bx-go')) {
+    const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const setPreset = () => {
+      const now = new Date();
+      const p = $('#bx-preset').value;
+      if (p === 'custom') return;
+      const start = p === 'last' ? new Date(now.getFullYear(), now.getMonth() - 1, 1) : new Date(now.getFullYear(), now.getMonth(), 1);
+      const end = p === 'last' ? new Date(now.getFullYear(), now.getMonth(), 0) : now;
+      $('#bx-from').value = ymd(start);
+      $('#bx-to').value = ymd(end);
+    };
+    setPreset();
+    $('#bx-preset').addEventListener('change', setPreset);
+    ['#bx-from', '#bx-to'].forEach((id) => $(id).addEventListener('input', () => { $('#bx-preset').value = 'custom'; }));
+    $('#bx-go').addEventListener('click', () => {
+      const fmt = $('#bx-fmt').value;
+      const conta = $('#bx-conta').value;
+      if (fmt === 'ofx' && !conta) { $('#bx-msg').textContent = 'O OFX é gerado por conta: escolha uma conta (ou use Excel/PDF/CSV para todas).'; return; }
+      if (!$('#bx-from').value || !$('#bx-to').value || $('#bx-from').value > $('#bx-to').value) { $('#bx-msg').textContent = 'Confira as datas.'; return; }
+      $('#bx-msg').textContent = '';
+      window.location.href = `/api/admin/banco/exportar?${new URLSearchParams({ conta, from: $('#bx-from').value, to: $('#bx-to').value, formato: fmt })}`;
+    });
+  }
   $('#btn-ofx').addEventListener('click', () => guard(async () => {
     const files = [...$('#ofx-files').files];
     if (!files.length) return toast('Escolha os arquivos OFX.', 'error');

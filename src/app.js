@@ -1692,6 +1692,21 @@ function createApp(db, { testMode = false } = {}) {
   admin.get('/banco/transacoes', (req, res) => {
     res.json({ transactions: bank.listTransactions({ accountId: req.query.conta, status: req.query.status, from: req.query.from, to: req.query.to }) });
   });
+  // Exporta o extrato guardado (API do banco ou OFX) em Excel, PDF, OFX ou CSV, para o contador.
+  admin.get('/banco/exportar', async (req, res) => {
+    const { exportStatement, FORMATS } = require('./bank-export');
+    const format = FORMATS.includes(req.query.formato) ? req.query.formato : 'xlsx';
+    const today = T.localDate();
+    const from = T.isDate(String(req.query.from || '')) ? String(req.query.from) : `${today.slice(0, 7)}-01`;
+    const to = T.isDate(String(req.query.to || '')) ? String(req.query.to) : today;
+    if (from > to) throw new BusinessError('A data inicial é depois da final.');
+    const accountId = req.query.conta ? Number(req.query.conta) : null;
+    if (accountId && !db.prepare('SELECT 1 FROM bank_accounts WHERE id = ?').get(accountId)) throw new BusinessError('Conta bancária não encontrada.', 404);
+    if (format === 'ofx' && !accountId) throw new BusinessError('O OFX é gerado por conta: escolha uma conta.');
+    const f = await exportStatement(db, bank, { accountId, from, to, format, storeName: getSettings(db).store_name });
+    res.attachment(f.name);
+    res.type(f.type).send(f.body);
+  });
   admin.post('/banco/transacoes/:id/conciliar', (req, res) => {
     res.json({ result: bank.conciliate(idParam(req), req.body || {}, req.admin.name) });
   });
