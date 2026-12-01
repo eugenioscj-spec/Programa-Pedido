@@ -20,7 +20,7 @@ function statementData(db, bank, { accountId, from, to }) {
   const all = bank.accounts();
   const list = accountId ? all.filter((a) => String(a.id) === String(accountId)) : all.filter((a) => a.active && (a.type || 'banco') === 'banco');
   const txs = db.prepare(`
-    SELECT t.id, t.posted_date, t.description, t.amount_cents, t.trntype, t.status, a.name AS entry_account_name
+    SELECT t.id, t.posted_date, t.description, t.amount_cents, t.trntype, t.fitid, t.status, a.name AS entry_account_name
     FROM bank_transactions t LEFT JOIN fin_entries e ON e.id = t.entry_id LEFT JOIN fin_accounts a ON a.id = e.account_id
     WHERE t.bank_account_id = ? AND t.posted_date >= ? AND t.posted_date <= ?
     ORDER BY t.posted_date, t.id`);
@@ -159,63 +159,129 @@ function toOfx(data, { from, to }) {
   return Buffer.from(body, 'latin1');
 }
 
-// ---------- PDF: cabeçalho por conta, tabela, totais e saldos ----------
+// ---------- PDF no mesmo arranjo do extrato do internet banking (Data | Histórico | Documento | Valor | Saldo,
+// "SALDO ANTERIOR" na primeira linha, saldo só no último lançamento de cada dia, negativos em vermelho, quadro de
+// saldo no fim). Sem a marca do banco: é um documento do sistema, para conferência, não o extrato oficial.
+const num = (c) => (Number(c || 0) / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const docNumber = (fitid) => { const m = String(fitid || '').match(/^santander:(\d{6})$/); return m ? m[1] : ''; };
+
 function toPdf(data, { from, to, storeName }) {
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: 'A4', margin: 36, info: { Title: `Extrato ${br(from)} a ${br(to)}`, Author: storeName || 'Oggi Sorvetes' } });
+    const doc = new PDFDocument({ size: 'A4', margin: 30, info: { Title: `Extrato ${br(from)} a ${br(to)}`, Author: storeName || 'Oggi Sorvetes' } });
     const chunks = [];
     doc.on('data', (c) => chunks.push(c));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
-    const L = 36;
-    const W = doc.page.width - 72;
-    const cols = [{ w: 62, t: 'Data' }, { w: W - 62 - 88 - 88, t: 'Descrição' }, { w: 88, t: 'Valor', r: true }, { w: 88, t: 'Saldo', r: true }];
+    const TXT = '#555b61';
+    const RED = '#e0261b';
+    const RULE = '#dde1e4';
+    const HEAD = '#7a7a7a';
+    const L = 30;
+    const W = doc.page.width - 60;
+    const T0 = L + 8; // tabela um pouco recuada, como no extrato do banco
+    const TW = W - 16;
+    const cols = [{ w: 72, t: 'Data' }, { w: TW - 72 - 64 - 72 - 66, t: 'Histórico' }, { w: 64, t: 'Documento' }, { w: 72, t: 'Valor (R$)', r: true }, { w: 66, t: 'Saldo (R$)', r: true }];
+    const ROW = 23;
     const bottom = doc.page.height - 50;
+    const now = new Date().toLocaleString('pt-BR', { timeZone: T.TZ_NAME, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).replace(', ', ' às ');
     const footer = () => {
       const keep = doc.page.margins.bottom;
       doc.page.margins.bottom = 0; // escrever no rodapé sem o pdfkit abrir outra página
-      doc.font('Helvetica').fontSize(7).fill('#777')
-        .text(`Gerado pelo sistema em ${br(T.localDate())} com os lançamentos recebidos do banco (API ou OFX). Documento de conferência: não substitui o extrato oficial do banco.`,
-          L, doc.page.height - 36, { width: W, align: 'center', lineBreak: false });
+      doc.font('Helvetica').fontSize(6.5).fill('#8a8f94')
+        .text('Documento gerado pelo sistema de gestão com os lançamentos recebidos do banco (API ou OFX). Serve para conferência e contabilidade; não é o extrato oficial emitido pelo banco.',
+          L, doc.page.height - 30, { width: W, align: 'center', lineBreak: false });
       doc.page.margins.bottom = keep;
     };
-    const tableHead = (y) => {
-      doc.rect(L, y, W, 16).fill('#37474F');
-      let x = L;
-      doc.fill('#fff').font('Helvetica-Bold').fontSize(8.5);
-      for (const c of cols) { doc.text(c.t, x + 4, y + 4, { width: c.w - 8, align: c.r ? 'right' : 'left', lineBreak: false }); x += c.w; }
-      return y + 18;
+    // "Rótulo: valor" (rótulo em negrito); com right, termina na margem direita da tabela
+    const label = (k, v, x, y, { right = false } = {}) => {
+      doc.fontSize(7.5);
+      const kw = doc.font('Helvetica-Bold').widthOfString(`${k} `);
+      const vw = doc.font('Helvetica').widthOfString(v);
+      const x0 = right ? T0 + TW - kw - vw : x;
+      doc.font('Helvetica-Bold').fill(TXT).text(`${k} `, x0, y, { lineBreak: false });
+      doc.font('Helvetica').text(v, x0 + kw, y, { lineBreak: false });
     };
-    if (!data.length) { doc.font('Helvetica').fontSize(12).text('Nenhuma conta bancária encontrada.', L, 80); footer(); doc.end(); return; }
+    const row = (y, vals, { red = [] } = {}) => {
+      let x = T0;
+      doc.font('Helvetica').fontSize(7.5);
+      cols.forEach((c, k) => {
+        doc.fill(red.includes(k) ? RED : TXT).text(vals[k] ?? '', x + 8, y + 8, { width: c.w - 16, align: c.r ? 'right' : 'left', lineBreak: false, ellipsis: true });
+        x += c.w;
+      });
+      doc.moveTo(T0, y + ROW).lineTo(T0 + TW, y + ROW).lineWidth(0.6).strokeColor(RULE).stroke();
+      return y + ROW;
+    };
+    const newPage = () => {
+      footer();
+      doc.addPage();
+      doc.moveTo(T0, 30).lineTo(T0 + TW, 30).lineWidth(0.6).strokeColor(RULE).stroke();
+      return 30;
+    };
+
+    if (!data.length) { doc.font('Helvetica').fontSize(11).text('Nenhuma conta bancária encontrada.', L, 80); footer(); doc.end(); return; }
     data.forEach((d, idx) => {
       if (idx > 0) doc.addPage();
-      doc.rect(0, 0, doc.page.width, 64).fill('#263238');
-      doc.fill('#fff').font('Helvetica-Bold').fontSize(15).text(`Extrato: ${d.account.name}`, L, 16, { width: W });
-      doc.font('Helvetica').fontSize(9).text(`${storeName ? `${storeName} · ` : ''}${accountLabel(d.account)}`, L, 38, { width: W });
-      doc.font('Helvetica-Bold').fontSize(10).text(`${br(from)} a ${br(to)}`, L, 18, { width: W, align: 'right' });
-      let y = 78;
-      doc.fill('#222').font('Helvetica').fontSize(9)
-        .text(`Saldo inicial: ${d.opening_cents === null ? 'não informado pelo banco' : brl(d.opening_cents)}`, L, y);
-      y = tableHead(y + 16);
-      doc.font('Helvetica').fontSize(8.5);
+      const a = d.account;
+      // cabeçalho: a empresa à esquerda (no lugar da marca do banco) e o título à direita
+      doc.rect(L, 36, 150, 34).fill('#263238');
+      doc.fill('#fff').font('Helvetica-Bold').fontSize(12).text(storeName || 'Oggi Sorvetes', L + 10, 47, { width: 130, lineBreak: false, ellipsis: true });
+      doc.fill('#3f4a54').font('Helvetica').fontSize(19).text('Extrato de Conta Corrente', L, 40, { width: W, align: 'right' });
+      doc.moveTo(L, 90).lineTo(L + W, 90).lineWidth(0.6).strokeColor('#c9ced2').stroke();
+      doc.fill(TXT).font('Helvetica').fontSize(7.5).text(String(a.name || '').toUpperCase(), L, 100, { width: W / 2 });
+      doc.text(`${a.bank_name || 'Banco'}     ${a.branch ? `Agência: ${a.branch}     ` : ''}Conta: ${a.account_number || ''}`, L, 100, { width: W, align: 'right' });
+      doc.moveTo(L, 114).lineTo(L + W, 114).lineWidth(1).strokeColor('#c9ced2').stroke();
+      doc.fill(TXT).font('Helvetica').fontSize(9).text('Conta Corrente  >  Extrato  >', L, 140);
+      doc.fontSize(11).fill('#3f4a54').text('Consultar', L, 152);
+      label('Período:', `${br(from)} a ${br(to)}`, T0, 190);
+      label('Data/Hora:', now, T0, 190, { right: true });
+      label('Opção de Pesquisa:', 'Todos', T0, 204);
+      label('Saldo disponível para uso:', d.closing_cents === null ? 'não informado pelo banco' : `R$${num(d.closing_cents)}`, T0, 226, { right: true });
+      let y = 240;
+      doc.rect(T0, y, TW, 26).fill(HEAD);
+      let x = T0;
+      doc.fill('#fff').font('Helvetica-Bold').fontSize(7.5);
+      for (const c of cols) { doc.text(c.t, x + 8, y + 9, { width: c.w - 16, align: c.r ? 'right' : 'left', lineBreak: false }); x += c.w; }
+      y += 26;
+      y = row(y, [br(from), 'SALDO ANTERIOR', '', '', d.opening_cents === null ? '' : num(d.opening_cents)], { red: d.opening_cents < 0 ? [4] : [] });
       d.lines.forEach((l, i) => {
-        const h = Math.max(13, doc.heightOfString(l.description, { width: cols[1].w - 8 }) + 4);
-        if (y + h > bottom) { footer(); doc.addPage(); y = tableHead(40); doc.font('Helvetica').fontSize(8.5); }
-        if (i % 2) doc.rect(L, y - 1, W, h).fill('#F3F5F7');
-        let x = L;
-        const vals = [br(l.posted_date), l.description, brl(l.amount_cents), l.balance_cents === null ? '' : brl(l.balance_cents)];
-        cols.forEach((c, k) => {
-          doc.fill(k === 2 && l.amount_cents < 0 ? '#B00020' : '#222').text(vals[k], x + 4, y + 2, { width: c.w - 8, align: c.r ? 'right' : 'left' });
-          x += c.w;
-        });
-        y += h;
+        if (y + ROW > bottom) y = newPage();
+        const endOfDay = i === d.lines.length - 1 || d.lines[i + 1].posted_date !== l.posted_date;
+        const red = [];
+        if (l.amount_cents < 0) red.push(3);
+        if (endOfDay && l.balance_cents !== null && l.balance_cents < 0) red.push(4);
+        y = row(y, [br(l.posted_date), l.description, docNumber(l.fitid), num(l.amount_cents), endOfDay && l.balance_cents !== null ? num(l.balance_cents) : ''], { red });
       });
-      if (!d.lines.length) { doc.fill('#666').text('Sem lançamentos no período.', L + 4, y + 2); y += 16; }
-      if (y + 60 > bottom) { footer(); doc.addPage(); y = 40; }
-      doc.moveTo(L, y + 4).lineTo(L + W, y + 4).strokeColor('#90A4AE').stroke();
-      doc.fill('#222').font('Helvetica-Bold').fontSize(9);
-      doc.text(`Entradas: ${brl(d.credits)}     Saídas: ${brl(-d.debits)}     Lançamentos: ${d.lines.length}`, L, y + 10, { width: W });
-      doc.text(`Saldo final: ${d.closing_cents === null ? 'não informado pelo banco' : brl(d.closing_cents)}`, L, y + 10, { width: W, align: 'right' });
+      if (!d.lines.length) y = row(y, ['', 'Sem lançamentos no período.', '', '', '']);
+      // saldo disponível numa faixa cinza, como no extrato do banco
+      if (y + 60 > bottom) y = newPage();
+      y += 10;
+      doc.rect(T0, y, TW, 30).fill('#efefef');
+      doc.fill('#6b7177').font('Helvetica-Bold').fontSize(10).text('Saldo Disponível', T0, y + 10, { width: TW - 110, align: 'right' });
+      doc.fill(d.closing_cents !== null && d.closing_cents < 0 ? RED : '#6b7177').text(d.closing_cents === null ? '—' : num(d.closing_cents), T0, y + 10, { width: TW - 8, align: 'right' });
+      y += 44;
+      // quadro de saldo do período
+      const sum = [
+        ['A - Saldo anterior', d.opening_cents === null ? 'não informado' : num(d.opening_cents)],
+        ['B - Entradas no período', num(d.credits)],
+        ['C - Saídas no período', num(d.debits)],
+        ['D - Saldo final (A + B + C)', d.closing_cents === null ? 'não informado' : num(d.closing_cents)],
+        ['Quantidade de lançamentos', String(d.lines.length)],
+      ];
+      if (y + 60 + sum.length * ROW > bottom) y = newPage() + 10;
+      doc.fill('#3f4a54').font('Helvetica').fontSize(9).text('Saldo', T0, y);
+      label('Posição em:', br(to), T0, y + 18);
+      y += 34;
+      doc.rect(T0, y, TW, 26).fill(HEAD);
+      doc.fill('#fff').font('Helvetica-Bold').fontSize(7.5).text('Saldo', T0 + 40, y + 9, { lineBreak: false });
+      doc.text('Valor (R$)', T0, y + 9, { width: TW - 40, align: 'right', lineBreak: false });
+      y += 26;
+      sum.forEach(([k, v], i) => {
+        doc.rect(T0, y, TW, ROW).fill(i % 2 ? '#ffffff' : '#f6f6f6');
+        doc.fill(TXT).font('Helvetica').fontSize(7.5).text(k, T0 + 40, y + 8, { lineBreak: false });
+        doc.fill(/^-/.test(v) ? RED : TXT).text(v, T0, y + 8, { width: TW - 40, align: 'right', lineBreak: false });
+        doc.moveTo(T0, y + ROW).lineTo(T0 + TW, y + ROW).lineWidth(0.6).strokeColor(RULE).stroke();
+        y += ROW;
+      });
       footer();
     });
     doc.end();
