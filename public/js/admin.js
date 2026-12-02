@@ -1783,7 +1783,7 @@ async function renderItauCard() {
     <h2 style="margin-top:0">Itaú (extrato e saldo da conta)</h2>
     <p class="small muted">API oficial do Itaú, só leitura. Os lançamentos entram em <strong>Financeiro → Bancos</strong>, junto com os OFX, sem duplicar; a conciliação continua sendo feita lá.</p>
     ${creds.length ? `<div class="table-wrap"><table><thead><tr><th>Credencial</th><th>Client ID</th><th>Contas</th><th>Certificado</th><th></th></tr></thead><tbody>
-      ${creds.map((x) => `<tr><td>${esc(x.label || '—')}${x.cnpj ? `<div class="small muted">${esc(fmtCnpj(x.cnpj))}</div>` : ''}</td><td class="mono small">${esc(x.client_id)}</td>
+      ${creds.map((x) => `<tr><td>${esc(x.label || '—')}${x.cnpj ? `<div class="small muted">${esc(fmtCnpj(x.cnpj))}</div>` : ''}</td><td class="mono small">${esc(x.client_id)} <button type="button" class="btn-link small" data-itau-copy="${esc(x.client_id_full)}">copiar</button></td>
         <td class="small">${x.accounts.map(esc).join('<br>')}</td><td class="small">✅ ${certTxt(x)}${x.has_secret ? '' : '<div class="qty-neg">sem Client Secret</div>'}</td>
         <td><button class="btn-secondary btn-sm" data-itau-del="${x.id}">Desativar</button></td></tr>`).join('')}
       </tbody></table></div>`
@@ -1796,12 +1796,12 @@ async function renderItauCard() {
     <details ${creds.length ? '' : 'open'} style="margin:10px 0"><summary><strong>Gerar certificado com a planilha do Itaú</strong> (Client ID + token temporário)</summary>
       <p class="small muted">Use uma linha da planilha que o Itaú mandou por e-mail. O token temporário vale <strong>7 dias</strong> e só serve para gerar o certificado.
         O sistema cria a chave, pede o certificado ao Itaú e guarda tudo; o Client Secret vem junto e fica guardado. Nada disso aparece na tela nem no registro de alterações.</p>
-      <form id="itau-cert-form">
+      <form id="itau-cert-form" autocomplete="off">
         <div class="grid grid-2" style="gap:4px 14px">
           <div class="field"><label>Nome desta credencial</label><input name="label" placeholder="Ex.: Matriz (Loja 1)"></div>
           <div class="field"><label>CNPJ da linha da planilha</label><input name="cnpj" placeholder="63.532.954/0001-65"></div>
-          <div class="field"><label>Client ID</label><input name="client_id" required autocomplete="off"></div>
-          <div class="field"><label>Token temporário</label><input name="token" type="password" required autocomplete="off"></div>
+          <div class="field"><label>Client ID</label><input name="client_id" required autocomplete="off" data-lpignore="true" spellcheck="false"></div>
+          <div class="field"><label>Token temporário</label><input name="token" type="password" required autocomplete="new-password" data-lpignore="true"></div>
           <div class="field"><label>Nome da empresa (sem acento)</label><input name="organization" value="GELARE LOJA MT01 LTDA" required></div>
           <div class="field"><label>Cidade / UF</label><div class="row"><input name="city" value="SINOP" required style="max-width:200px"><input name="state" value="MT" required style="max-width:70px"></div></div>
         </div>
@@ -1836,8 +1836,14 @@ async function renderItauCard() {
     const d = form.cnpj.value.replace(/\D/g, '');
     st.store_accounts.forEach((a, i) => { const cb = form.querySelectorAll('[name=accounts]')[i]; if (cb && d) cb.checked = String(a.cnpj || '') === d; });
   });
+  // o navegador costuma preencher Client ID e token com o e-mail e a senha salvos: limpa e confere
+  setTimeout(() => { if (/@/.test(form.client_id.value)) { form.client_id.value = ''; form.token.value = ''; } }, 600);
+  box.querySelectorAll('[data-itau-copy]').forEach((b) => b.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(b.dataset.itauCopy); b.textContent = 'copiado!'; } catch { prompt('Client ID:', b.dataset.itauCopy); }
+  }));
   form.addEventListener('submit', (e) => guard(async () => {
     e.preventDefault();
+    if (/@/.test(form.client_id.value)) throw new Error('O campo Client ID está com um e-mail: o navegador preencheu sozinho. Apague e cole o Client ID da planilha do Itaú.');
     const fd = new FormData(form);
     const accounts = [...fd.getAll('accounts'), ...String(fd.get('accounts_extra') || '').split(/[,;]+/)].map((x) => String(x).trim()).filter(Boolean);
     const btn = $('#btn-itau-cert');

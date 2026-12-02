@@ -1190,7 +1190,7 @@ function createApp(db, { testMode = false } = {}) {
   const itauCert = require('./itau-cert');
   const daysLeft = (d) => (d ? Math.floor((Date.parse(`${d}T23:59:59Z`) - Date.now()) / 86400000) : null);
   const itauCredentials = () => db.prepare('SELECT id, label, cnpj, client_id, valid_to, accounts, client_secret IS NOT NULL AS has_secret, created_at, created_by FROM itau_credentials WHERE active = 1 ORDER BY id').all()
-    .map((r) => ({ ...r, client_id: `${String(r.client_id).slice(0, 4)}…${String(r.client_id).slice(-4)}`, days_left: daysLeft(r.valid_to),
+    .map((r) => ({ ...r, client_id_full: r.client_id, client_id: `${String(r.client_id).slice(0, 4)}…${String(r.client_id).slice(-4)}`, days_left: daysLeft(r.valid_to),
       accounts: String(r.accounts || '').split(/[,;]+/).map((x) => x.trim()).filter(Boolean) }));
   admin.get('/integracoes/itau', (req, res) => {
     const c = itau.config();
