@@ -150,7 +150,9 @@ function createClient({ env = process.env, requestImpl = httpsCall, cred = null 
     token = t; tokenAt = Date.now();
     return t;
   }
-  const apiHeaders = async () => ({ Authorization: `Bearer ${await getToken()}`, 'x-itau-correlationid': crypto.randomUUID(), Accept: 'application/json' });
+  // x-itau-apikey (= Client ID): a documentação do Extrato não pede, mas o gateway do Itaú usa esse cabeçalho nas
+  // outras APIs para achar a aplicação; vai junto para o caso de ser isso o "ClientID not enable".
+  const apiHeaders = async () => ({ Authorization: `Bearer ${await getToken()}`, 'x-itau-apikey': cfg.clientId, 'x-itau-correlationid': crypto.randomUUID(), Accept: 'application/json' });
   const errMsg = (r) => {
     const b = r.body;
     if (b && typeof b === 'object') return b.message || (Array.isArray(b.messages) && b.messages[0] && (b.messages[0].mensagem || b.messages[0].message)) || null;
