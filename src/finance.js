@@ -12,6 +12,7 @@ const T = require('./time');
 const DRE_GROUPS = {
   receita_bruta: 'Receita bruta',
   deducoes: 'Deduções da receita',
+  custos: 'Custo das mercadorias (insumos, embalagens e frete de compras)',
   despesas_pessoal: 'Despesas com pessoal',
   despesas_ocupacao: 'Despesas de ocupação',
   despesas_comerciais: 'Despesas comerciais',
@@ -104,11 +105,12 @@ function createFinance(db, reports, { bankOpening = () => 0 } = {}) {
     accountRows('deducoes');
     const receitaLiquida = row('= Receita líquida', combine(receitaBruta, g('deducoes').total), { cls: 'total' });
 
-    const custos = combine(lines.cmv, lines.transfers, lines.losses);
+    const custos = combine(lines.cmv, lines.transfers, lines.losses, g('custos').total);
     row('(−) Custo das mercadorias', custos);
     row('   CMV das vendas B2B (custo médio)', lines.cmv, { cls: 'sub' });
     row('   Mercadoria enviada às lojas (a custo)', lines.transfers, { cls: 'sub' });
     row('   Perdas e ajustes de inventário', lines.losses, { cls: 'sub' });
+    accountRows('custos');
     const lucroBruto = row('= Lucro bruto', combine(receitaLiquida, custos), { cls: 'total' });
 
     const despOper = combine(lines.nonsale, g('despesas_pessoal').total, g('despesas_ocupacao').total,
@@ -146,7 +148,7 @@ function createFinance(db, reports, { bankOpening = () => 0 } = {}) {
 
     const warnings = [];
     if (uncosted) warnings.push('Há movimentações de produtos sem custo no período: o custo delas entra como zero. Informe o custo inicial em Estoque.');
-    warnings.push('“Mercadoria enviada às lojas” é a aproximação do CMV das lojas enquanto as vendas do balcão não vêm do PDV. Lance as vendas das lojas em Financeiro (contas “Vendas Loja…”).');
+    warnings.push('“Mercadoria enviada às lojas” é a aproximação do CMV das lojas enquanto as vendas do balcão não vêm do PDV. Lance as vendas das lojas em Financeiro (conta “1.1 Vendas nas lojas”, escolhendo a loja).');
 
     const columns = [{ key: 'line', label: '', type: 'text' }, ...months.map((m) => ({ key: m, label: monthLabel(m), type: 'money' })),
       { key: 'total', label: 'Total', type: 'money' }];

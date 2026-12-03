@@ -106,12 +106,12 @@ test('financeiro: DRE soma estoque + lançamentos; DFC usa só o que foi pago', 
   const { accounts } = (await master('GET', '/api/admin/financeiro/opcoes')).data;
   const acc = (name) => accounts.find((a) => a.name === name).id;
   const post = (body) => master('POST', '/api/admin/financeiro/lancamentos', body);
-  assert.equal((await post({ account_id: acc('Vendas Loja 1 - Centro'), amount: '300,00', competence_date: today, paid_date: today })).status, 201);
-  await post({ account_id: acc('Aluguel e condomínio'), amount: '120,00', competence_date: today }); // em aberto
-  await post({ account_id: acc('Impostos sobre vendas (Simples/ICMS)'), amount: '20,00', competence_date: today, paid_date: today });
-  await post({ account_id: acc('Recebimento de clientes B2B'), amount: '100,00', competence_date: today, paid_date: today }); // só caixa
-  await post({ account_id: acc('Compra de equipamentos'), amount: '50,00', competence_date: today, paid_date: today }); // só caixa
-  assert.equal((await post({ account_id: acc('Aluguel e condomínio'), amount: '0', competence_date: today })).status, 400);
+  assert.equal((await post({ account_id: acc('1.1 Vendas nas lojas (balcão)'), amount: '300,00', competence_date: today, paid_date: today })).status, 201);
+  await post({ account_id: acc('5.1 Aluguel'), amount: '120,00', competence_date: today }); // em aberto
+  await post({ account_id: acc('2.1 Simples Nacional (DAS)'), amount: '20,00', competence_date: today, paid_date: today });
+  await post({ account_id: acc('1.2 Vendas B2B (câmara) – recebimentos'), amount: '100,00', competence_date: today, paid_date: today }); // só caixa
+  await post({ account_id: acc('9.2 Compra de equipamentos e obras'), amount: '50,00', competence_date: today, paid_date: today }); // só caixa
+  assert.equal((await post({ account_id: acc('5.1 Aluguel'), amount: '0', competence_date: today })).status, 400);
   await master('PUT', '/api/admin/financeiro/saldo-inicial', { valor: '1.000,00' });
 
   const dre = (await master('GET', `/api/admin/relatorios/dre?from=${month}-01&to=${today}`)).data.report;

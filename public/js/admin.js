@@ -2750,7 +2750,7 @@ async function renderEntries() {
       <tbody>${entries.map((e) => `
         <tr>
           <td class="nowrap">${fmtDate(F.campo === 'pagamento' ? e.paid_date : F.campo === 'vencimento' ? e.due_date : e.competence_date, false)}</td>
-          <td>${esc(e.account_name)}${e.location_name ? `<div class="small muted">${esc(e.location_name)}</div>` : ''}</td>
+          <td>${esc(e.account_name)}<div class="small muted">${esc(e.location_name || 'Empresa')}</div></td>
           <td>${esc(e.description)}${e.recurrence_id ? ' <span class="tag tag-confirmado" title="Conta recorrente">↻ recorrente</span>' : ''}${e.counterparty ? `<div class="small muted">${esc(e.counterparty)}</div>` : ''}</td>
           <td class="num nowrap ${e.kind === 'receita' ? 'qty-pos' : 'qty-neg'}">${e.kind === 'receita' ? '' : '−'}${money(e.amount_cents)}</td>
           <td class="hide-sm nowrap">${e.due_date ? fmtDate(e.due_date, false) : '—'}</td>
@@ -2782,7 +2782,7 @@ async function renderRecurrences() {
       <tbody>${recurrences.map((r) => `
         <tr ${r.active ? '' : 'style="opacity:.55"'}>
           <td>${esc(r.description)}${r.counterparty ? `<div class="small muted">${esc(r.counterparty)}</div>` : ''}${r.active ? '' : ' <span class="tag tag-cancelado">encerrada</span>'}</td>
-          <td>${esc(r.account_name)}${r.location_name ? `<div class="small muted">${esc(r.location_name)}</div>` : ''}</td>
+          <td>${esc(r.account_name)}<div class="small muted">${esc(r.location_name || 'Empresa')}</div></td>
           <td class="num nowrap ${r.kind === 'receita' ? 'qty-pos' : 'qty-neg'}">${r.kind === 'receita' ? '' : '−'}${money(r.amount_cents)}</td>
           <td class="nowrap">${esc(r.interval_label)}<div class="small muted">dia ${Number(r.start_date.slice(8, 10))}${r.competence_offset ? ` · competência ${r.competence_offset < 0 ? 'no mês anterior' : 'no mês seguinte'}` : ''}</div></td>
           <td class="nowrap">${r.next_due ? fmtDate(r.next_due, false) : '—'}${r.overdue ? `<div><span class="tag tag-low">${r.overdue} vencida(s) em aberto</span></div>` : ''}</td>
@@ -2822,7 +2822,7 @@ function openRecurrenceForm(r) {
           <option value="0" ${v.competence_offset === 0 ? 'selected' : ''}>Mesmo mês do vencimento</option>
           <option value="-1" ${v.competence_offset === -1 ? 'selected' : ''}>Mês anterior (ex.: salário pago no dia 5)</option></select></div>
         <div class="field"><label>Termina em (vazio = sem fim)</label><input type="date" name="end_date" value="${esc(v.end_date || '')}"></div>
-        <div class="field"><label>Loja / local (opcional)</label><select name="location_id"><option value="">—</option>
+        <div class="field"><label>Loja</label><select name="location_id"><option value="">Empresa (as duas lojas)</option>
           ${F.opts.locations.map((l) => `<option value="${l.id}" ${v.location_id === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div>
         <div class="field"><label>Documento</label><input name="document" value="${esc(v.document || '')}" placeholder="Contrato, boleto…"></div>
       </div>
@@ -3107,7 +3107,7 @@ function openEntryForm(e) {
         <div class="field"><label>Vencimento</label><input type="date" name="due_date" value="${esc(v.due_date || '')}"></div>
         <div class="field"><label>Pago / recebido em (vazio = em aberto)</label><input type="date" name="paid_date" value="${esc(v.paid_date || '')}"></div>
         <div class="field"><label>Conta / caixa do pagamento</label><select name="bank_account_id">${bankAccountOptions(v.bank_account_id || '')}</select></div>
-        <div class="field"><label>Loja / local (opcional)</label><select name="location_id"><option value="">—</option>
+        <div class="field"><label>Loja</label><select name="location_id"><option value="">Empresa (as duas lojas)</option>
           ${F.opts.locations.map((l) => `<option value="${l.id}" ${v.location_id === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div>
         <div class="field"><label>Documento</label><input name="document" value="${esc(v.document || '')}" placeholder="NF, boleto…"></div>
       </div>
@@ -3178,7 +3178,7 @@ function renderAccounts() {
       <div class="field"><label>&nbsp;</label><button type="submit">Salvar saldo inicial</button></div>
     </form>
     <div class="alert alert-info small">Venda B2B, CMV, perdas, brindes e transferências para as lojas entram <strong>sozinhos</strong> na DRE, vindos do estoque.
-      Por isso “Recebimento de clientes B2B” e “Pagamento de notas de mercadoria” não entram na DRE, só no caixa (DFC): assim nada é contado duas vezes.</div>
+      Por isso “1.2 Vendas B2B (câmara) – recebimentos” e “9.1 Pagamento de notas de mercadoria” não entram na DRE, só no caixa (DFC): assim nada é contado duas vezes.</div>
     <div class="card" style="padding:0"><div class="table-wrap"><table>
       <thead><tr><th>Conta</th><th>Tipo</th><th>Linha da DRE</th><th>DFC</th><th></th></tr></thead>
       <tbody>${o.accounts.map((a) => `

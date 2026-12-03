@@ -1,6 +1,6 @@
 'use strict';
 
-// Pedido B2B entregue vira conta a receber no Financeiro (conta "Recebimento de clientes B2B",
+// Pedido B2B entregue vira conta a receber no Financeiro (conta "1.2 Vendas B2B (câmara) – recebimentos",
 // que só mexe no caixa: a receita da venda já entra na DRE pelo estoque).
 // Vencimento: data da entrega + prazo do cliente (padrão da Config., hoje 30 dias) e mais
 // 1 dia útil para o dinheiro cair na conta. Prazo 0 = à vista, no próprio dia.
@@ -9,7 +9,7 @@
 const T = require('./time');
 const holidays = require('./holidays');
 
-const RECEIVABLE_ACCOUNT = 'Recebimento de clientes B2B';
+const RECEIVABLE_ACCOUNT = '1.2 Vendas B2B (câmara) – recebimentos'; // antes: "Recebimento de clientes B2B" (migração 19)
 
 // Próximo dia útil DEPOIS de `date` (pula sábado e domingo; feriados ainda não entram).
 // Próximo dia útil: pula sábado, domingo e feriados (src/holidays.js).
@@ -37,7 +37,8 @@ function createReceivables(db) {
     if (!o || o.status !== 'entregue' || o.total_cents <= 0) return null;
     const days = o.payment_days ?? defaultDays();
     if (days < 0) return null;
-    const account = db.prepare('SELECT id FROM fin_accounts WHERE name = ?').get(RECEIVABLE_ACCOUNT);
+    const account = db.prepare('SELECT id FROM fin_accounts WHERE name = ?').get(RECEIVABLE_ACCOUNT)
+      || db.prepare("SELECT id FROM fin_accounts WHERE name = 'Recebimento de clientes B2B'").get();
     if (!account) return null;
     const info = db.prepare(`INSERT OR IGNORE INTO fin_entries (account_id, description, amount_cents, competence_date, due_date,
       counterparty, document, note, created_by, order_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Sistema', ?)`).run(

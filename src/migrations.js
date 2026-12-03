@@ -937,6 +937,100 @@ const MIGRATIONS = [
       `);
     },
   },
+  {
+    version: 19,
+    name: 'Plano de contas com códigos (aprovado pelo dono em 03/12/2026): uma conta por natureza, loja no lançamento',
+    up(db) {
+      // Contas antigas → novas (o lançamento continua na mesma linha da DRE, então os números não mudam).
+      const RENAME = [
+        ['Vendas Loja 1 - Centro', '1.1 Vendas nas lojas (balcão)'],
+        ['Recebimento de clientes B2B', '1.2 Vendas B2B (câmara) – recebimentos'],
+        ['Receitas financeiras', '1.4 Receitas financeiras (rendimentos)'],
+        ['Outras receitas', '1.5 Outras receitas'],
+        ['Impostos sobre vendas (Simples/ICMS)', '2.1 Simples Nacional (DAS)'],
+        ['Devoluções e descontos concedidos', '2.2 Devoluções e cancelamentos'],
+        ['Salários e encargos', '4.1 Salários'],
+        ['Pró-labore', '4.6 Pró-labore'],
+        ['Aluguel e condomínio', '5.1 Aluguel'],
+        ['Energia elétrica', '5.3 Energia elétrica'],
+        ['Água, internet e telefone', '5.5 Internet e telefone'],
+        ['Royalties e taxas da franquia', '6.1 Royalties'],
+        ['Fundo de propaganda / marketing', '6.2 Fundo de propaganda'],
+        ['Taxas de cartão e meios de pagamento', '6.4 Taxas de cartão (MDR)'],
+        ['Fretes e entregas', '6.8 Fretes e entregas B2B'],
+        ['Contabilidade e sistemas', '7.1 Contabilidade'],
+        ['Manutenção de equipamentos', '7.3 Manutenção (câmara fria, freezers, ar-condicionado)'],
+        ['Outras despesas administrativas', '7.8 Outras despesas administrativas'],
+        ['Juros e tarifas bancárias', '8.1 Tarifas bancárias'],
+        ['Outras despesas', '8.3 Outras despesas não operacionais'],
+        ['IRPJ / CSLL', '8.4 IRPJ / CSLL'],
+        ['Pagamento de notas de mercadoria', '9.1 Pagamento de notas de mercadoria'],
+        ['Compra de equipamentos', '9.2 Compra de equipamentos e obras'],
+        ['Empréstimos e aportes recebidos', '9.3 Empréstimos e aportes recebidos'],
+        ['Pagamento de empréstimos', '9.4 Pagamento de empréstimos'],
+        ['Distribuição de lucros', '9.5 Distribuição de lucros'],
+      ];
+      const byName = (n) => db.prepare('SELECT * FROM fin_accounts WHERE name = ?').get(n);
+      for (const [from, to] of RENAME) {
+        if (byName(from) && !byName(to)) db.prepare('UPDATE fin_accounts SET name = ? WHERE name = ?').run(to, from);
+      }
+      // Novas contas
+      const NEW = [
+        ['1.3 Vendas por aplicativos de entrega', 'receita', 'receita_bruta', 'operacional'],
+        ['3.2 Insumos e embalagens (casquinhas, coberturas, copos)', 'despesa', 'custos', 'operacional'],
+        ['3.3 Frete de compras', 'despesa', 'custos', 'operacional'],
+        ['4.2 Encargos (INSS, FGTS)', 'despesa', 'despesas_pessoal', 'operacional'],
+        ['4.3 Férias, 13º e rescisões', 'despesa', 'despesas_pessoal', 'operacional'],
+        ['4.4 Vale-transporte e alimentação', 'despesa', 'despesas_pessoal', 'operacional'],
+        ['4.5 Uniformes', 'despesa', 'despesas_pessoal', 'operacional'],
+        ['5.2 Condomínio e IPTU', 'despesa', 'despesas_ocupacao', 'operacional'],
+        ['5.4 Água', 'despesa', 'despesas_ocupacao', 'operacional'],
+        ['5.6 Segurança e monitoramento', 'despesa', 'despesas_ocupacao', 'operacional'],
+        ['5.7 Limpeza e dedetização', 'despesa', 'despesas_ocupacao', 'operacional'],
+        ['6.3 Marketing local', 'despesa', 'despesas_comerciais', 'operacional'],
+        ['6.5 Antecipação de recebíveis', 'despesa', 'despesas_comerciais', 'operacional'],
+        ['6.6 Aluguel de maquininhas', 'despesa', 'despesas_comerciais', 'operacional'],
+        ['6.7 Comissão de aplicativos', 'despesa', 'despesas_comerciais', 'operacional'],
+        ['7.2 Sistemas (CPlug e outros)', 'despesa', 'despesas_administrativas', 'operacional'],
+        ['7.4 Material de limpeza e escritório', 'despesa', 'despesas_administrativas', 'operacional'],
+        ['7.5 Taxas e licenças (alvará, bombeiros, vigilância)', 'despesa', 'despesas_administrativas', 'operacional'],
+        ['7.6 Seguros', 'despesa', 'despesas_administrativas', 'operacional'],
+        ['7.7 Certificado digital', 'despesa', 'despesas_administrativas', 'operacional'],
+        ['8.2 Juros e IOF', 'despesa', 'despesas_financeiras', 'operacional'],
+      ];
+      const ins = db.prepare('INSERT OR IGNORE INTO fin_accounts (name, kind, dre_group, dfc_activity, sort) VALUES (?, ?, ?, ?, 0)');
+      for (const a of NEW) ins.run(...a);
+
+      // "Vendas Loja 2" entra na 1.1; o lançamento sem loja recebe a loja da conta antiga.
+      const lojas = db.prepare("SELECT id, name FROM locations WHERE kind = 'loja' ORDER BY id").all();
+      const loja = (n) => (lojas.find((l) => new RegExp(`^Loja ${n}\\b`, 'i').test(l.name)) || lojas[n - 1] || {}).id || null;
+      const vendas = byName('1.1 Vendas nas lojas (balcão)');
+      if (vendas && loja(1)) {
+        db.prepare('UPDATE fin_entries SET location_id = ? WHERE account_id = ? AND location_id IS NULL').run(loja(1), vendas.id);
+        db.prepare('UPDATE fin_recurrences SET location_id = ? WHERE account_id = ? AND location_id IS NULL').run(loja(1), vendas.id);
+      }
+      const old2 = byName('Vendas Loja 2');
+      if (vendas && old2) {
+        db.prepare('UPDATE fin_entries SET account_id = ?, location_id = COALESCE(location_id, ?) WHERE account_id = ?').run(vendas.id, loja(2), old2.id);
+        db.prepare('UPDATE fin_recurrences SET account_id = ?, location_id = COALESCE(location_id, ?) WHERE account_id = ?').run(vendas.id, loja(2), old2.id);
+        db.prepare('UPDATE bank_rules SET account_id = ? WHERE account_id = ?').run(vendas.id, old2.id);
+        db.prepare('DELETE FROM fin_accounts WHERE id = ?').run(old2.id);
+      }
+      // "Outras vendas" não está no plano: sem uso, sai; com uso, fica desativada (os números não mudam).
+      const outras = byName('Outras vendas');
+      if (outras) {
+        const used = db.prepare(`SELECT (SELECT COUNT(*) FROM fin_entries WHERE account_id = ?) + (SELECT COUNT(*) FROM fin_recurrences WHERE account_id = ?)
+          + (SELECT COUNT(*) FROM bank_rules WHERE account_id = ?) n`).get(outras.id, outras.id, outras.id).n;
+        if (used) db.prepare("UPDATE fin_accounts SET name = '1.6 Outras vendas (antiga)', active = 0 WHERE id = ?").run(outras.id);
+        else db.prepare('DELETE FROM fin_accounts WHERE id = ?').run(outras.id);
+      }
+      // Ordem = ordem dos códigos (contas sem código, criadas pelo dono, vão para o fim)
+      const all = db.prepare('SELECT id, name FROM fin_accounts').all();
+      const key = (n) => { const m = String(n).match(/^(\d+)\.(\d+)/); return m ? Number(m[1]) * 100 + Number(m[2]) : 10000; };
+      const upd = db.prepare('UPDATE fin_accounts SET sort = ? WHERE id = ?');
+      all.sort((a, b) => key(a.name) - key(b.name) || a.name.localeCompare(b.name)).forEach((a, i) => upd.run(i + 1, a.id));
+    },
+  },
 ];
 
 const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

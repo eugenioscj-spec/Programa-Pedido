@@ -114,7 +114,7 @@ test('conciliação: criar, baixar lançamento em aberto, ignorar, regra, lote e
   bank.importFiles({ files: [toFile('itau-set.ofx', itauSet), toFile('itau-out.ofx', itauOut)], user: 'Dono' });
   // aluguel de outubro estava lançado em aberto, vencendo dia 05
   const aluguel = Number(db.prepare(`INSERT INTO fin_entries (account_id, description, amount_cents, competence_date, due_date)
-    VALUES (?, 'Aluguel outubro', 80000, '2026-10-01', '2026-10-05')`).run(acc('Aluguel e condomínio')).lastInsertRowid);
+    VALUES (?, 'Aluguel outubro', 80000, '2026-10-01', '2026-10-05')`).run(acc('5.1 Aluguel')).lastInsertRowid);
 
   // royalties de R$ 800 no dia 08/10 também batem com o aluguel em aberto: a sugestão fica só com o movimento mais próximo do vencimento
   db.prepare(`INSERT INTO bank_transactions (bank_account_id, dedupe_key, posted_date, amount_cents, description)
@@ -133,15 +133,15 @@ test('conciliação: criar, baixar lançamento em aberto, ignorar, regra, lote e
   // aluguel de setembro: cria lançamento e "lembra" a regra
   const set = list.find((t) => t.description.includes('ALUGUEL') && t.posted_date < '2026-10-01');
   assert.equal(set.suggestion, null);
-  bank.conciliate(set.id, { action: 'criar', account_id: acc('Aluguel e condomínio'), remember: true }, 'Dono');
+  bank.conciliate(set.id, { action: 'criar', account_id: acc('5.1 Aluguel'), remember: true }, 'Dono');
   assert.equal(db.prepare('SELECT pattern FROM bank_rules').get().pattern, 'BOLETO ALUGUEL IMOBILIARIA');
   // conta de tipo errado é recusada
   const energia = list.find((t) => t.description.includes('ENERGIA'));
-  assert.throws(() => bank.conciliate(energia.id, { action: 'criar', account_id: acc('Vendas Loja 2') }, 'x'), /conta de receita/);
+  assert.throws(() => bank.conciliate(energia.id, { action: 'criar', account_id: acc('1.1 Vendas nas lojas (balcão)') }, 'x'), /conta de receita/);
 
   // PIX recebido: lote com conta escolhida
   const pix = pending().filter((t) => t.description.includes('PIX RECEBIDO')).map((t) => t.id);
-  assert.deepEqual(bank.conciliateMany({ ids: pix, accountId: acc('Recebimento de clientes B2B'), user: 'x' }), { done: 2, skipped: [] });
+  assert.deepEqual(bank.conciliateMany({ ids: pix, accountId: acc('1.2 Vendas B2B (câmara) – recebimentos'), user: 'x' }), { done: 2, skipped: [] });
   bank.conciliate(energia.id, { action: 'ignorar', note: 'teste' }, 'x');
   assert.equal(pending().length, 0);
   assert.throws(() => bank.conciliate(energia.id, { action: 'ignorar' }, 'x'), /já foi tratado/);
@@ -163,7 +163,7 @@ test('DFC usa o saldo dos bancos e os movimentos conciliados; relatório por ban
   const finance = createFinance(db, createReports(db), { bankOpening: () => bank.openingTotal() });
   const all = bank.listTransactions({});
   for (const t of all) {
-    const name = t.amount_cents > 0 ? 'Recebimento de clientes B2B' : t.description.includes('ALUGUEL') ? 'Aluguel e condomínio' : 'Energia elétrica';
+    const name = t.amount_cents > 0 ? '1.2 Vendas B2B (câmara) – recebimentos' : t.description.includes('ALUGUEL') ? '5.1 Aluguel' : '5.3 Energia elétrica';
     bank.conciliate(t.id, { action: 'criar', account_id: acc(name) }, 'x');
   }
   const dfc = finance.dfc('2026-09-01', '2026-10-31');

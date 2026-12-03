@@ -204,3 +204,41 @@ test('migração 12: apaga pedidos e histórico do estoque; inventário de 13/11
   db.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('migração 19: plano de contas com códigos; vendas das duas lojas numa conta com a loja; DRE igual', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oggi-mig19-'));
+  const file = path.join(dir, 'oggi.db');
+  const old = openDatabase(file, { log: () => {}, upTo: 18 });
+  const acc = (n) => old.prepare('SELECT id FROM fin_accounts WHERE name = ?').get(n).id;
+  const loc = (n) => old.prepare('SELECT id FROM locations WHERE name = ?').get(n).id;
+  const ent = old.prepare('INSERT INTO fin_entries (account_id, description, amount_cents, competence_date, location_id) VALUES (?, ?, ?, ?, ?)');
+  ent.run(acc('Vendas Loja 1 - Centro'), 'v1', 100000, '2026-11-05', null);
+  ent.run(acc('Vendas Loja 2'), 'v2', 50000, '2026-11-05', null);
+  ent.run(acc('Vendas Loja 2'), 'v2b', 7000, '2026-11-06', loc('Loja 1 - Centro'));
+  ent.run(acc('Água, internet e telefone'), 'net', 20000, '2026-11-07', null);
+  ent.run(acc('Outras vendas'), 'ov', 3000, '2026-11-08', null);
+  old.prepare("INSERT INTO bank_rules (pattern, account_id) VALUES ('PIX LOJA 2', ?)").run(acc('Vendas Loja 2'));
+  const byGroup = (db) => db.prepare(`SELECT a.dre_group g, SUM(e.amount_cents) v FROM fin_entries e JOIN fin_accounts a ON a.id = e.account_id
+    GROUP BY a.dre_group ORDER BY a.dre_group`).all();
+  const before = byGroup(old);
+  old.close();
+
+  const db = openDatabase(file, { log: () => {} });
+  assert.deepEqual(byGroup(db), before, 'os totais de cada linha da DRE não mudam');
+  const a = (n) => db.prepare('SELECT * FROM fin_accounts WHERE name = ?').get(n);
+  assert.equal(a('Vendas Loja 2'), undefined);
+  const vendas = a('1.1 Vendas nas lojas (balcão)');
+  const rows = db.prepare('SELECT e.description, l.name loja FROM fin_entries e LEFT JOIN locations l ON l.id = e.location_id WHERE e.account_id = ? ORDER BY e.id').all(vendas.id);
+  assert.deepEqual(rows.map((r) => [r.description, r.loja]), [['v1', 'Loja 1 - Centro'], ['v2', 'Loja 2'], ['v2b', 'Loja 1 - Centro']], 'a loja escolhida no lançamento é mantida');
+  assert.equal(db.prepare("SELECT account_id FROM bank_rules WHERE pattern = 'PIX LOJA 2'").get().account_id, vendas.id);
+  assert.equal(a('5.5 Internet e telefone').dre_group, 'despesas_ocupacao');
+  assert.equal(a('1.6 Outras vendas (antiga)').active, 0, 'usada: fica desativada, com os lançamentos');
+  assert.equal(a('3.2 Insumos e embalagens (casquinhas, coberturas, copos)').dre_group, 'custos');
+  assert.ok(a('1.2 Vendas B2B (câmara) – recebimentos'));
+  const order = db.prepare('SELECT name FROM fin_accounts ORDER BY sort').all().map((r) => r.name);
+  assert.equal(order[0], '1.1 Vendas nas lojas (balcão)');
+  assert.ok(order.indexOf('4.1 Salários') < order.indexOf('4.2 Encargos (INSS, FGTS)'));
+  assert.ok(order.indexOf('8.4 IRPJ / CSLL') < order.indexOf('9.1 Pagamento de notas de mercadoria'));
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM fin_accounts WHERE name NOT GLOB \'[0-9]*\'').get().n, 0, 'todas com código');
+  db.close();
+});

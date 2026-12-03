@@ -52,10 +52,10 @@ test('saldos: cofre e caixas criados, saldo manual, transferência e conta com e
   // cofre com saldo inicial; caixa da loja envia R$ 300 ao cofre; cofre paga uma despesa
   accounts.update(cofre.id, { opening_balance: '500,00', opening_date: '2026-10-01' });
   accounts.transfer({ from: caixa2.id, to: cofre.id, amount: '300', date: '2026-10-10', user: 'Loja' });
-  entry({ account_id: acc('Fretes e entregas'), amount_cents: 5000, competence_date: '2026-10-12', paid_date: '2026-10-12', bank_account_id: cofre.id });
+  entry({ account_id: acc('6.8 Fretes e entregas B2B'), amount_cents: 5000, competence_date: '2026-10-12', paid_date: '2026-10-12', bank_account_id: cofre.id });
   // pagamento no Itaú antes do extrato (já está no extrato) e depois dele
-  entry({ account_id: acc('Energia elétrica'), amount_cents: 20000, competence_date: '2026-10-05', paid_date: '2026-10-05', bank_account_id: itau });
-  entry({ account_id: acc('Energia elétrica'), amount_cents: 10000, competence_date: '2026-10-25', paid_date: '2026-10-25', bank_account_id: itau });
+  entry({ account_id: acc('5.3 Energia elétrica'), amount_cents: 20000, competence_date: '2026-10-05', paid_date: '2026-10-05', bank_account_id: itau });
+  entry({ account_id: acc('5.3 Energia elétrica'), amount_cents: 10000, competence_date: '2026-10-25', paid_date: '2026-10-25', bank_account_id: itau });
   // depósito do cofre no Itaú depois do extrato
   accounts.transfer({ from: cofre.id, to: itau, amount: '100', date: '2026-10-26', user: 'Dono' });
 
@@ -84,7 +84,7 @@ test('pedido entregue vira conta a receber; Loja 2 não', () => {
   const [orderId, entryId] = deliver(cli);
   const e = db.prepare('SELECT * FROM fin_entries WHERE id = ?').get(entryId);
   assert.deepEqual([e.account_id, e.amount_cents, e.competence_date, e.due_date, e.order_id, e.paid_date],
-    [acc('Recebimento de clientes B2B'), 2000, '2026-11-03', '2026-12-04', orderId, null]);
+    [acc('1.2 Vendas B2B (câmara) – recebimentos'), 2000, '2026-11-03', '2026-12-04', orderId, null]);
   assert.equal(rec.onDelivered(orderId, '2026-11-03'), null, 'não duplica');
   assert.equal(deliver(loja2)[1], null, 'Loja 2 (loja própria) não gera');
   db.prepare("UPDATE settings SET value = '0' WHERE key = 'b2b_payment_days'").run();
@@ -96,16 +96,16 @@ test('fluxo futuro: saldo de hoje + abertos + recorrentes ainda não lançadas; 
   const today = T.localDate();
   const cofre = accounts.vault();
   accounts.update(cofre.id, { opening_balance: '1000', opening_date: T.addDays(today, -10) });
-  entry({ account_id: acc('Recebimento de clientes B2B'), amount_cents: 50000, competence_date: today, due_date: T.addDays(today, 5) });
-  entry({ account_id: acc('Energia elétrica'), amount_cents: 30000, competence_date: today, due_date: T.addDays(today, -2) }); // vencida
-  recurring.create({ account_id: acc('Aluguel e condomínio'), amount: '1000', start_date: T.addDays(today, 3) }, 'x');
+  entry({ account_id: acc('1.2 Vendas B2B (câmara) – recebimentos'), amount_cents: 50000, competence_date: today, due_date: T.addDays(today, 5) });
+  entry({ account_id: acc('5.3 Energia elétrica'), amount_cents: 30000, competence_date: today, due_date: T.addDays(today, -2) }); // vencida
+  recurring.create({ account_id: acc('5.1 Aluguel'), amount: '1000', start_date: T.addDays(today, 3) }, 'x');
 
   const p = cashflow.projection(90);
   assert.equal(p.start_cents, 100000);
   assert.equal(p.series.length, 91);
   assert.equal(p.series[0].out, 30000, 'vencida sai hoje');
   assert.equal(p.overdue_out, 30000);
-  const rentDates = p.events.filter((e) => e.description === 'Aluguel e condomínio' || e.recurrence_id).map((e) => e.date);
+  const rentDates = p.events.filter((e) => e.description === '5.1 Aluguel' || e.recurrence_id).map((e) => e.date);
   const expected = [];
   for (let k = 0; addMonths(T.addDays(today, 3), k) <= T.addDays(today, 90); k += 1) expected.push(addMonths(T.addDays(today, 3), k));
   assert.deepEqual(rentDates, expected, 'todas as parcelas dos 90 dias, lançadas ou não');

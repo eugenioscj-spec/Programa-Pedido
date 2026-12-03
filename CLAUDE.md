@@ -8,7 +8,7 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
 - Render (plano pago, com disco `/data`, `DB_PATH=/data/oggi.db`). Publica sozinho a cada push na branch
   **`claude/oggi-sorvetes-b2b-ordering-lbo3ri`** (é nela que se trabalha; não há PR).
 - Node 22, Express 5, better-sqlite3, front-end em JS puro (`public/`). Testes: `npm test` (node:test) — rodar antes de enviar.
-- Migrações versionadas em `src/migrations.js` (cópia de segurança automática antes de migrar). Hoje: versão 18.
+- Migrações versionadas em `src/migrations.js` (cópia de segurança automática antes de migrar). Hoje: versão 19.
 - Datas sempre por `src/time.js`. Kardex imutável (correção = estorno). Dinheiro em centavos.
 - Variáveis no Render (o usuário cadastra; nunca pedir no chat): `CPLUG_EMPRESA/USUARIO/SENHA`,
   `REDE_CLIENT_ID/SECRET`, `REDE_USUARIO/SENHA` (produção), `ITAU_CLIENT_ID/SECRET`, `ITAU_CONTAS`
@@ -92,6 +92,13 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
   caixa). Feriados (`src/holidays.js`: nacionais + Carnaval/Sexta Santa/Corpus Christi + extras em settings feriados_extras)
   usados por nextBusinessDay. Registro de alterações (`src/audit.js`, tabela audit_log): todo POST/PUT/PATCH/DELETE do
   painel, sem senhas/chaves; tela em Configurações.
+- Plano de contas (aprovado pelo dono em 03/12/2026, migração 19): contas com código 1.x receitas, 2.x deduções (2.1 Simples/DAS),
+  3.x custo (3.2 insumos/embalagens, 3.3 frete de compras; grupo DRE "custos"), 4.x pessoal, 5.x ocupação, 6.x franquia e vendas,
+  7.x administrativas, 8.x financeiras, 9.x fora da DRE (9.1 notas de mercadoria, 9.2 equipamentos, 9.3/9.4 empréstimos, 9.5 lucros).
+  UMA conta por natureza; a loja vai no campo Loja do lançamento/recorrência (Loja 1 = Centro, Loja 2 = Buritis, Câmara;
+  vazio = "Empresa", para o que é das duas lojas: contador, DAS, sistema — decisão do dono: NÃO ratear). Vendas das lojas = conta
+  1.1 com a loja. Recebimento B2B = "1.2 Vendas B2B (câmara) – recebimentos" (receivables.js; fora da DRE). Os juros do empréstimo
+  de R$ 50 mil dos sócios NÃO entram no financeiro da empresa. Próximo: cadastrar as contas recorrentes que o dono mandar.
 - Recebimentos das vendas das lojas (decisão 14/11/2026, para quando os lançamentos forem ligados): dinheiro no mesmo dia
   (caixa da loja); débito e crédito no dia útil seguinte no **Itaú** (vendem antecipado); Pix no mesmo dia (banco a confirmar).
 
