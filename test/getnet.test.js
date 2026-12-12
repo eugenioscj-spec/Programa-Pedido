@@ -113,7 +113,11 @@ test('Getnet: busca os arquivos no diretório SFTP, importa só os novos, guarda
     assert.deepEqual([cfg.host, cfg.username, cfg.password, cfg.port], ['sftp.exemplo', 'u', 'p', 22]);
     if (expectedHostKey && expectedHostKey !== hostKey) throw new Error('Handshake failed: host key verification failed');
     return { hostKey, close() {},
-      list: async (dir) => { assert.equal(dir, '/saida'); return [{ name: 'antigos', isDir: true }, ...Object.keys(files).map((name) => ({ name, size: files[name].length, isDir: false }))]; },
+      list: async (dir) => {
+        if (dir === '/saida/antigos') return [];
+        assert.equal(dir, '/saida');
+        return [{ name: 'antigos', isDir: true }, ...Object.keys(files).map((name) => ({ name, size: files[name].length, isDir: false }))];
+      },
       read: async (p) => { reads.push(p); return files[p.split('/').pop()]; } };
   };
   const sync = createGetnetSync(db, { env, connect, log: () => {} });

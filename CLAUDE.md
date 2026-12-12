@@ -93,7 +93,8 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
   novos produtos pré-pago (PT/PN/PO = débito) e VOUCHER VM/VV/VE (VA/VR, modality 'voucher', fora de crédito/débito).
   Busca automática por SFTP (`src/getnet-sync.js`, pacote ssh2): lista a pasta, baixa só arquivos ainda não importados
   (pelo nome), nunca apaga; guarda a impressão do servidor (settings getnet_sftp_hostkey) e PARA se mudar; a cada 3 h
-  6h–22h (setting getnet_auto). Testado contra servidor SFTP local. Falta: 1º arquivo real (conferir valores), depósito da
+  6h–22h (setting getnet_auto). Testado contra servidor SFTP local. Olha também as subpastas (1 nível) e mostra os nomes delas.
+  12/12/2026: o dono cadastrou o acesso (porta 5022): CONECTOU, servidor reconhecido, 0 arquivos ainda (prazo de até 5 dias úteis). Falta: 1º arquivo real (conferir valores), depósito da
   Getnet no Santander na conferência (ver o texto da linha no extrato), domicílio e taxas.
 - Conferência (18/11/2026, menu "Conferência"; `src/conciliacao.js` + `src/rede-sync.js`, migração 16): VALOR EXATO
   (decisão do dono: diferença zero; se as inconsistências forem muitas, rever). Por loja e dia: crédito/débito CPlug × Rede
@@ -135,8 +136,8 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     (EBITDA de loja), orçamento × realizado, fechamento mensal com trava, auditoria, cadastro de lojas (CAPEX, m², aluguel),
     pacote de valuation (LTM, SSS, cohort). FEITO em 19/11: menus, cadastro de lojas, feriados, registro, painel executivo.
     Falta: o dono preencher a ficha das lojas (inauguração, m², aluguel, investimento, royalties/marketing) e ligar o CPlug da Loja 1.
-13. Getnet: aguardar o e-mail da Getnet com a habilitação do Extrato Eletrônico (protocolos 1-101622791308 e 1-101622895168;
-    o dono decidiu não mandar e-mail e esperar) e a forma de entrega; o dono vai procurar o manual do layout e mandar aqui.
+13. Getnet: habilitado e o acesso SFTP funciona (12/12). Aguardar o 1º arquivo (até 5 dias úteis, ~19/12) e conferir os valores
+    com o CPlug; se o dono recebeu um 2º acesso (outro CNPJ), criar a conexão GETNET_2_SFTP_*.
 14. Vale-alimentação e refeição (12/12/2026): o dono quer aceitar VA/VR nas maquininhas Getnet → lembrá-lo de AVISAR A GERENTE
     do Santander/Getnet. Cada bandeira (Alelo, Pluxee/Sodexo, Ticket, VR etc.) costuma exigir credenciamento próprio, com taxa
     e prazo de recebimento diferentes do cartão: pedir as taxas e prazos para a conferência.

@@ -1964,6 +1964,7 @@ async function renderGetnetCard() {
       ${st.runs.map((x) => `<tr><td class="small nowrap">${fmtDate(x.started_at)}</td><td class="small">${esc(x.status)}</td><td class="small">${esc(x.message || '')}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
     <p class="small muted" style="margin-bottom:4px">Ou envie os arquivos à mão:</p>
     <div class="row"><input type="file" id="getnet-files" accept=".txt,.TXT,.ret,.RET" multiple class="grow"><button id="btn-getnet">Enviar arquivos</button></div>
+    ${r && r.info ? `<div class="alert alert-ok small" style="margin-top:8px">${esc(r.info)}</div>` : ''}
     ${r ? `<div class="small" style="margin-top:8px">${r.results.map((x) => x.error ? `<div class="alert alert-error">${esc(x.file)}: ${esc(x.error)}</div>`
       : `<div>${x.duplicate ? '↺' : '✅'} ${esc(x.file)}${x.movement_date ? ` (movimento de ${fmtDate(x.movement_date, false)})` : ''}: ${x.duplicate ? 'já tinha sido enviado' : `${x.sales} venda(s), ${x.payments || 0} pagamento(s), ${x.adjusts || 0} ajuste(s)`}${(x.warnings || []).length ? `<div class="muted">${x.warnings.map(esc).join('<br>')}</div>` : ''}</div>`).join('')}</div>` : ''}
     ${st.days.length ? `<div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Dia</th><th>Loja</th><th class="num">Crédito</th><th class="num">Débito</th><th class="num">Vale (VA/VR)</th><th class="num">Taxa (MDR)</th><th class="num">Vendas</th></tr></thead><tbody>
@@ -1983,7 +1984,7 @@ async function renderGetnetCard() {
     try {
       const r = await api('/api/admin/integracoes/getnet/buscar', { method: 'POST', body: {} });
       GETNET_RESULT = { results: r.results.concat(r.problems.map((p) => ({ file: 'Aviso', error: p }))) };
-      if (!r.results.length && !r.problems.length) GETNET_RESULT = { results: [{ file: 'Diretório', duplicate: true }] };
+      if (!r.results.length && !r.problems.length) GETNET_RESULT = { info: r.run && r.run.message ? r.run.message : 'Nenhum arquivo novo.', results: [] };
     } finally { sbtn.disabled = false; }
     renderGetnetCard();
   }));

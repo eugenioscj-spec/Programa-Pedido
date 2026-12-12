@@ -68,6 +68,7 @@ function createGetnetSync(db, { env = process.env, connect = sshConnect, log = c
     const results = [];
     const problems = [];
     const seenFiles = [];
+    const seenFolders = [];
     let session = null;
     try {
       if (!configured(cfg)) throw new Error('Faltam as variáveis GETNET_SFTP_HOST, GETNET_SFTP_USUARIO e GETNET_SFTP_SENHA (ou GETNET_SFTP_CHAVE) no servidor.');
@@ -84,21 +85,32 @@ function createGetnetSync(db, { env = process.env, connect = sshConnect, log = c
       }
       if (!expected && session.hostKey) setSetting('getnet_sftp_hostkey', session.hostKey);
       const imported = new Set(db.prepare('SELECT file_name FROM getnet_files').all().map((r) => r.file_name));
-      const list = (await session.list(cfg.dir)).filter((f) => !f.isDir && f.name !== '.' && f.name !== '..');
-      for (const f of list.sort((a, b) => a.name.localeCompare(b.name))) {
-        seenFiles.push(f.name);
-        if (imported.has(f.name)) continue;
-        if (f.size && f.size > 50 * 1024 * 1024) { problems.push(`${f.name}: arquivo grande demais (${Math.round(f.size / 1048576)} MB), não importado.`); continue; }
+      // a pasta e, um nível abaixo, as subpastas (a caixa postal costuma ter pastas como "saida"/"out")
+      const base = cfg.dir.replace(/\/+$/, '') || '.';
+      const top = (await session.list(base)).filter((f) => f.name !== '.' && f.name !== '..');
+      const folders = top.filter((f) => f.isDir).map((f) => f.name).slice(0, 10);
+      let list = top.filter((f) => !f.isDir).map((f) => ({ ...f, path: `${base}/${f.name}`, rel: f.name }));
+      for (const d of folders) {
         try {
-          const buf = await session.read(`${cfg.dir.replace(/\/+$/, '')}/${f.name}`);
-          results.push(getnet.importFile({ name: f.name, buffer: buf, user }));
+          const inner = (await session.list(`${base}/${d}`)).filter((f) => !f.isDir && f.name !== '.' && f.name !== '..');
+          list = list.concat(inner.map((f) => ({ ...f, path: `${base}/${d}/${f.name}`, rel: `${d}/${f.name}` })));
+        } catch (e) { problems.push(`pasta ${d}: sem permissão de leitura`); }
+      }
+      if (folders.length) seenFolders.push(...folders);
+      for (const f of list.sort((a, b) => a.rel.localeCompare(b.rel))) {
+        seenFiles.push(f.rel);
+        if (imported.has(f.rel) || imported.has(f.name)) continue;
+        if (f.size && f.size > 50 * 1024 * 1024) { problems.push(`${f.rel}: arquivo grande demais (${Math.round(f.size / 1048576)} MB), não importado.`); continue; }
+        try {
+          const buf = await session.read(f.path);
+          results.push(getnet.importFile({ name: f.rel, buffer: buf, user }));
         } catch (e) {
-          problems.push(`${f.name}: ${e.message}`);
+          problems.push(`${f.rel}: ${e.message}`);
         }
       }
       const fresh = results.filter((r) => !r.duplicate);
       const status = problems.length ? (fresh.length ? 'parcial' : 'erro') : 'ok';
-      const msg = `${seenFiles.length} arquivo(s) no diretório, ${fresh.length} novo(s), ${fresh.reduce((a, r) => a + (r.sales || 0), 0)} venda(s)`;
+      const msg = `Conectou. ${seenFiles.length} arquivo(s) no diretório${seenFolders.length ? ` (pastas: ${seenFolders.join(', ')})` : ''}, ${fresh.length} novo(s), ${fresh.reduce((a, r) => a + (r.sales || 0), 0)} venda(s)`;
       db.prepare("UPDATE sync_runs SET finished_at = datetime('now'), status = ?, message = ?, stores = ? WHERE id = ?")
         .run(status, [msg, ...problems].join(' | ').slice(0, 1000), fresh.length, runId);
     } catch (e) {
@@ -109,7 +121,7 @@ function createGetnetSync(db, { env = process.env, connect = sshConnect, log = c
       if (session) { try { session.close(); } catch { /* já fechada */ } }
       running = null;
     }
-    return { run: db.prepare('SELECT * FROM sync_runs WHERE id = ?').get(runId), results, problems, files: seenFiles };
+    return { run: db.prepare('SELECT * FROM sync_runs WHERE id = ?').get(runId), results, problems, files: seenFiles, folders: seenFolders };
   }
 
   // A cada 3 horas, das 6h às 22h (Cuiabá): a Getnet manda o arquivo do dia anterior pela manhã.
