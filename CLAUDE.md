@@ -124,6 +124,11 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     (EBITDA de loja), orçamento × realizado, fechamento mensal com trava, auditoria, cadastro de lojas (CAPEX, m², aluguel),
     pacote de valuation (LTM, SSS, cohort). FEITO em 19/11: menus, cadastro de lojas, feriados, registro, painel executivo.
     Falta: o dono preencher a ficha das lojas (inauguração, m², aluguel, investimento, royalties/marketing) e ligar o CPlug da Loja 1.
+13. Getnet: aguardar o e-mail da Getnet com a habilitação do Extrato Eletrônico (protocolos 1-101622791308 e 1-101622895168;
+    o dono decidiu não mandar e-mail e esperar) e a forma de entrega; o dono vai procurar o manual do layout e mandar aqui.
+14. Vale-alimentação e refeição (12/12/2026): o dono quer aceitar VA/VR nas maquininhas Getnet → lembrá-lo de AVISAR A GERENTE
+    do Santander/Getnet. Cada bandeira (Alelo, Pluxee/Sodexo, Ticket, VR etc.) costuma exigir credenciamento próprio, com taxa
+    e prazo de recebimento diferentes do cartão: pedir as taxas e prazos para a conferência.
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e
     alertas, relatório automático de segunda-feira, cópia de segurança fora do Render, feriados no "dia útil".
