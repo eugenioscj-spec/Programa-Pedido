@@ -77,6 +77,13 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
   funciona (v1 dá 422). O sistema tenta a v1 e, no 401/403, passa sozinho para a v2 (SANTANDER_VERSAO/SANTANDER_2_VERSAO força).
   A aplicação da matriz NÃO lê a conta da filial (422 "conta não pertence ao documento"). transactionId da v2 é sequencial
   por consulta (0,1,2…): não é identificador estável (a deduplicação por dia+valor do bank.js resolve).
+- Getnet (12/12/2026): o dono está trocando as maquininhas da Rede pela Getnet (Santander). Estabelecimentos: EC 16977841 =
+  GELARE LOJA MT01 (CNPJ 0001-65, Loja 1 - Centro); EC 17260954 = GELARE HUB MT02 (CNPJ 0002-46, Loja 2 - Buritis).
+  A Getnet não tem API de vendas para maquininha: o caminho é o EXTRATO ELETRÔNICO (arquivo diário em layout fixo, todos os
+  ECs do CNPJ matriz; 1º arquivo traz os últimos 10 dias). Pedido de habilitação feito em 12/12/2026, protocolo
+  1-101622791308 (até 7 dias úteis; status por e-mail; suporte gtrtef@getnet.com.br com o protocolo no assunto).
+  Falta: forma de entrega (SFTP/e-mail), manual do layout atual, 1º arquivo → construir a leitura e ligar na Conferência
+  (CPlug × Getnet × depósito no Santander). Confirmar com o dono o domicílio bancário (Santander) e a tabela de taxas.
 - Conferência (18/11/2026, menu "Conferência"; `src/conciliacao.js` + `src/rede-sync.js`, migração 16): VALOR EXATO
   (decisão do dono: diferença zero; se as inconsistências forem muitas, rever). Por loja e dia: crédito/débito CPlug × Rede
   (bruto aprovado); Pix CPlug × "PIX QR CODE RECEBIDO" no Itaú da loja; depósito: líquido do débito + crédito antecipado
