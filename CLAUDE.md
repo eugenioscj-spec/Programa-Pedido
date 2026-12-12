@@ -14,7 +14,8 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
   `REDE_CLIENT_ID/SECRET`, `REDE_USUARIO/SENHA` (produção), `ITAU_CLIENT_ID/SECRET`, `ITAU_CONTAS`
   (agência/conta-dígito) + Secret Files `itau.crt`/`itau.key`, `SANTANDER_CLIENT_ID/SECRET/AMBIENTE/CERT_PFX/CERT_SENHA/CONTAS`
   (mesmos nomes da consultoria), `REDE_AMBIENTE` (sandbox|producao), `REDE_PVS`, `ADMIN_EMAIL/PASSWORD` (apagar depois de usar),
-  `GETNET_SFTP_HOST/PORTA/USUARIO/SENHA/PASTA` (ou `GETNET_SFTP_CHAVE` + `GETNET_SFTP_FRASE`): diretório do Extrato Eletrônico.
+  `GETNET_SFTP_HOST/PORTA/USUARIO/SENHA/PASTA` (ou `GETNET_SFTP_CHAVE` + `GETNET_SFTP_FRASE`): diretório do Extrato Eletrônico;
+  2º login da Getnet: `GETNET_2_SFTP_USUARIO/SENHA` (HOST/PORTA/PASTA herdam da 1ª se não informados).
 
 ## Decisões já tomadas (não mudar sem perguntar)
 - Regra do dono: não decidir sozinho nada que mude números contábeis; planejar e esperar o OK.
@@ -137,7 +138,7 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     pacote de valuation (LTM, SSS, cohort). FEITO em 19/11: menus, cadastro de lojas, feriados, registro, painel executivo.
     Falta: o dono preencher a ficha das lojas (inauguração, m², aluguel, investimento, royalties/marketing) e ligar o CPlug da Loja 1.
 13. Getnet: habilitado e o acesso SFTP funciona (12/12). Aguardar o 1º arquivo (até 5 dias úteis, ~19/12) e conferir os valores
-    com o CPlug; se o dono recebeu um 2º acesso (outro CNPJ), criar a conexão GETNET_2_SFTP_*.
+    com o CPlug. O dono recebeu um 2º acesso (12/12): conexão GETNET_2_SFTP_* criada (arquivos dela gravados como c2/<nome>).
 14. Vale-alimentação e refeição (12/12/2026): o dono quer aceitar VA/VR nas maquininhas Getnet → lembrá-lo de AVISAR A GERENTE
     do Santander/Getnet. Cada bandeira (Alelo, Pluxee/Sodexo, Ticket, VR etc.) costuma exigir credenciamento próprio, com taxa
     e prazo de recebimento diferentes do cartão: pedir as taxas e prazos para a conferência.

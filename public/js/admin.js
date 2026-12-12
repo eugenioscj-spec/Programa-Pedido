@@ -1950,12 +1950,13 @@ async function renderGetnetCard() {
       As vendas entram na <strong>Conferência</strong> (CPlug × maquininhas).</p>
     <p class="small">${st.stores.map((s) => `EC <strong>${esc(s.ec)}</strong> ${esc(s.name || '')} → ${s.location_name ? esc(s.location_name) : '<strong>sem loja</strong>'}`).join(' · ') || 'Nenhum estabelecimento ligado.'}</p>
     <div class="small"><strong>Busca automática no diretório da Getnet (SFTP):</strong>
+      ${(st.sftp.conexoes || [st.sftp]).map((c) => { const P = c.prefixo || 'GETNET_SFTP_'; return `${(st.sftp.conexoes || []).length > 1 ? `<div style="margin-top:4px"><strong>${esc(c.nome)}</strong></div>` : ''}
       <ul style="padding-left:18px;margin:4px 0">
-        <li>${st.sftp.configured.host ? '✅' : '❌'} <span class="mono">GETNET_SFTP_HOST</span>${st.sftp.configured.porta !== 22 ? ` (porta ${st.sftp.configured.porta})` : ''}</li>
-        <li>${st.sftp.configured.usuario ? '✅' : '❌'} <span class="mono">GETNET_SFTP_USUARIO</span></li>
-        <li>${st.sftp.configured.senha || st.sftp.configured.chave ? '✅' : '❌'} <span class="mono">GETNET_SFTP_SENHA</span>${st.sftp.configured.chave ? ' (chave privada)' : ''}</li>
-        <li>Pasta: <span class="mono">${esc(st.sftp.configured.pasta)}</span>${st.sftp.host_key ? ` · servidor reconhecido (${esc(st.sftp.host_key.slice(0, 16))}…)` : ''}</li>
-      </ul></div>
+        <li>${c.configured.host ? '✅' : '❌'} <span class="mono">${P}HOST</span>${c.configured.porta !== 22 ? ` (porta ${c.configured.porta})` : ''}</li>
+        <li>${c.configured.usuario ? '✅' : '❌'} <span class="mono">${P}USUARIO</span></li>
+        <li>${c.configured.senha || c.configured.chave ? '✅' : '❌'} <span class="mono">${P}SENHA</span>${c.configured.chave ? ' (chave privada)' : ''}</li>
+        <li>Pasta: <span class="mono">${esc(c.configured.pasta)}</span>${c.host_key ? ` · servidor reconhecido (${esc(c.host_key.slice(0, 16))}…)` : ''}</li>
+      </ul>`; }).join('')}</div>
     <div class="row">
       <div class="field"><label>&nbsp;</label><button id="btn-getnet-sync" ${st.sftp.ready ? '' : 'disabled'}>Buscar arquivos agora</button></div>
       <div class="field"><label>&nbsp;</label><label class="small"><input type="checkbox" id="getnet-auto" ${st.auto ? 'checked' : ''}> Buscar sozinho a cada 3 horas (6h–22h)</label></div>
@@ -1984,7 +1985,7 @@ async function renderGetnetCard() {
     try {
       const r = await api('/api/admin/integracoes/getnet/buscar', { method: 'POST', body: {} });
       GETNET_RESULT = { results: r.results.concat(r.problems.map((p) => ({ file: 'Aviso', error: p }))) };
-      if (!r.results.length && !r.problems.length) GETNET_RESULT = { info: r.run && r.run.message ? r.run.message : 'Nenhum arquivo novo.', results: [] };
+      GETNET_RESULT.info = (r.summary || []).join(' · ') || null;
     } finally { sbtn.disabled = false; }
     renderGetnetCard();
   }));

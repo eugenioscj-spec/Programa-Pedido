@@ -137,3 +137,25 @@ test('Getnet: busca os arquivos no diretório SFTP, importa só os novos, guarda
   const none = await createGetnetSync(db, { env: {}, connect, log: () => {} }).run();
   assert.match(none.problems.join(' '), /GETNET_SFTP_HOST/);
 });
+
+test('Getnet: 2ª conexão (GETNET_2_SFTP_*, outro login) usa o mesmo endereço se não informado e importa os arquivos dela também', async () => {
+  const { createGetnetSync, configs } = require('../src/getnet-sync');
+  const db = openDatabase(':memory:');
+  const env = { GETNET_SFTP_HOST: 'h', GETNET_SFTP_PORTA: '5022', GETNET_SFTP_USUARIO: 'u1', GETNET_SFTP_SENHA: 'p1', GETNET_2_SFTP_USUARIO: 'u2', GETNET_2_SFTP_SENHA: 'p2' };
+  assert.deepEqual(configs(env).map((c) => [c.name, c.host, c.port, c.username]), [['Conexão 1', 'h', 5022, 'u1'], ['Conexão 2', 'h', 5022, 'u2']]);
+  assert.equal(configs({ GETNET_SFTP_HOST: 'h' }).length, 1);
+  const byUser = {
+    u1: { 'EXTRATO.TXT': Buffer.from(sampleFile(), 'latin1') },
+    u2: { 'EXTRATO.TXT': Buffer.from([header('2026-12-16'), rv('17260954', '000000401', 'SE', '2026-12-15', '2026-12-16', 700, 690, 10),
+      cv('17260954', '000000401', '000000000041', '2026-12-15', 700, 10), trailer(4)].join('\n'), 'latin1') },
+  };
+  const connect = async (cfg) => ({ hostKey: 'k', close() {}, list: async () => Object.keys(byUser[cfg.username]).map((name) => ({ name, isDir: false })),
+    read: async (p) => byUser[cfg.username][p.split('/').pop()] });
+  const r = await createGetnetSync(db, { env, connect, log: () => {} }).run();
+  assert.deepEqual(r.problems, []);
+  assert.deepEqual(r.results.map((x) => [x.file, x.sales]), [['EXTRATO.TXT', 5], ['c2/EXTRATO.TXT', 1]], 'mesmo nome de arquivo nos dois logins: os dois entram');
+  assert.equal(r.summary.length, 2);
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'getnet_2_sftp_hostkey'").get().value, 'k');
+  const again = await createGetnetSync(db, { env, connect, log: () => {} }).run();
+  assert.equal(again.results.length, 0, 'na 2ª busca nada é baixado de novo');
+});
