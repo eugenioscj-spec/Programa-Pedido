@@ -138,7 +138,7 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     pacote de valuation (LTM, SSS, cohort). FEITO em 19/11: menus, cadastro de lojas, feriados, registro, painel executivo.
     Falta: o dono preencher a ficha das lojas (inauguração, m², aluguel, investimento, royalties/marketing) e ligar o CPlug da Loja 1.
 13. Getnet: habilitado e o acesso SFTP funciona (12/12). Aguardar o 1º arquivo (até 5 dias úteis, ~19/12) e conferir os valores
-    com o CPlug. O dono recebeu um 2º acesso (12/12): conexão GETNET_2_SFTP_* criada (arquivos dela gravados como c2/<nome>).
+    com o CPlug. Um acesso só (os 2 e-mails traziam o mesmo login). A conexão GETNET_2_SFTP_* existe no código, sem uso.
 14. Vale-alimentação e refeição (12/12/2026): o dono quer aceitar VA/VR nas maquininhas Getnet → lembrá-lo de AVISAR A GERENTE
     do Santander/Getnet. Cada bandeira (Alelo, Pluxee/Sodexo, Ticket, VR etc.) costuma exigir credenciamento próprio, com taxa
     e prazo de recebimento diferentes do cartão: pedir as taxas e prazos para a conferência.
