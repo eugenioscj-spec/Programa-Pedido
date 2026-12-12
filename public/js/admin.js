@@ -1949,16 +1949,44 @@ async function renderGetnetCard() {
       Até a entrega automática ser ligada, envie aqui os arquivos que chegarem. O mesmo arquivo enviado duas vezes não duplica.
       As vendas entram na <strong>Conferência</strong> (CPlug × maquininhas).</p>
     <p class="small">${st.stores.map((s) => `EC <strong>${esc(s.ec)}</strong> ${esc(s.name || '')} → ${s.location_name ? esc(s.location_name) : '<strong>sem loja</strong>'}`).join(' · ') || 'Nenhum estabelecimento ligado.'}</p>
+    <div class="small"><strong>Busca automática no diretório da Getnet (SFTP):</strong>
+      <ul style="padding-left:18px;margin:4px 0">
+        <li>${st.sftp.configured.host ? '✅' : '❌'} <span class="mono">GETNET_SFTP_HOST</span>${st.sftp.configured.porta !== 22 ? ` (porta ${st.sftp.configured.porta})` : ''}</li>
+        <li>${st.sftp.configured.usuario ? '✅' : '❌'} <span class="mono">GETNET_SFTP_USUARIO</span></li>
+        <li>${st.sftp.configured.senha || st.sftp.configured.chave ? '✅' : '❌'} <span class="mono">GETNET_SFTP_SENHA</span>${st.sftp.configured.chave ? ' (chave privada)' : ''}</li>
+        <li>Pasta: <span class="mono">${esc(st.sftp.configured.pasta)}</span>${st.sftp.host_key ? ` · servidor reconhecido (${esc(st.sftp.host_key.slice(0, 16))}…)` : ''}</li>
+      </ul></div>
+    <div class="row">
+      <div class="field"><label>&nbsp;</label><button id="btn-getnet-sync" ${st.sftp.ready ? '' : 'disabled'}>Buscar arquivos agora</button></div>
+      <div class="field"><label>&nbsp;</label><label class="small"><input type="checkbox" id="getnet-auto" ${st.auto ? 'checked' : ''}> Buscar sozinho a cada 3 horas (6h–22h)</label></div>
+    </div>
+    ${st.runs.length ? `<details style="margin:6px 0"><summary class="small">Últimas buscas</summary><div class="table-wrap"><table><thead><tr><th>Quando</th><th>Situação</th><th>Detalhe</th></tr></thead><tbody>
+      ${st.runs.map((x) => `<tr><td class="small nowrap">${fmtDate(x.started_at)}</td><td class="small">${esc(x.status)}</td><td class="small">${esc(x.message || '')}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
+    <p class="small muted" style="margin-bottom:4px">Ou envie os arquivos à mão:</p>
     <div class="row"><input type="file" id="getnet-files" accept=".txt,.TXT,.ret,.RET" multiple class="grow"><button id="btn-getnet">Enviar arquivos</button></div>
     ${r ? `<div class="small" style="margin-top:8px">${r.results.map((x) => x.error ? `<div class="alert alert-error">${esc(x.file)}: ${esc(x.error)}</div>`
       : `<div>${x.duplicate ? '↺' : '✅'} ${esc(x.file)}${x.movement_date ? ` (movimento de ${fmtDate(x.movement_date, false)})` : ''}: ${x.duplicate ? 'já tinha sido enviado' : `${x.sales} venda(s), ${x.payments || 0} pagamento(s), ${x.adjusts || 0} ajuste(s)`}${(x.warnings || []).length ? `<div class="muted">${x.warnings.map(esc).join('<br>')}</div>` : ''}</div>`).join('')}</div>` : ''}
-    ${st.days.length ? `<div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Dia</th><th>Loja</th><th class="num">Crédito</th><th class="num">Débito</th><th class="num">Taxa (MDR)</th><th class="num">Vendas</th></tr></thead><tbody>
-      ${st.days.map((d) => `<tr><td class="nowrap">${fmtDate(d.date, false)}</td><td class="small">${esc(d.location_name || `EC ${d.ec}`)}</td><td class="num">${money(d.credito)}</td><td class="num">${money(d.debito)}</td>
+    ${st.days.length ? `<div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Dia</th><th>Loja</th><th class="num">Crédito</th><th class="num">Débito</th><th class="num">Vale (VA/VR)</th><th class="num">Taxa (MDR)</th><th class="num">Vendas</th></tr></thead><tbody>
+      ${st.days.map((d) => `<tr><td class="nowrap">${fmtDate(d.date, false)}</td><td class="small">${esc(d.location_name || `EC ${d.ec}`)}</td><td class="num">${money(d.credito)}</td><td class="num">${money(d.debito)}</td><td class="num">${money(d.voucher)}</td>
         <td class="num">${money(d.mdr)}</td><td class="num">${d.vendas}${d.canceladas ? `<div class="small muted">${d.canceladas} cancelada(s)</div>` : ''}</td></tr>`).join('')}
       </tbody></table></div>` : '<p class="small muted">Ainda não há vendas da Getnet no sistema.</p>'}
     ${st.files.length ? `<details style="margin-top:8px"><summary class="small">Arquivos enviados (${st.files.length})</summary><div class="table-wrap"><table><thead><tr><th>Arquivo</th><th>Movimento</th><th class="num">Vendas</th><th>Enviado</th></tr></thead><tbody>
       ${st.files.map((f) => `<tr><td class="small">${esc(f.file_name || '')}</td><td class="small">${f.movement_date ? fmtDate(f.movement_date, false) : '—'}</td><td class="num">${f.sales}</td><td class="small">${fmtDate(f.imported_at)} ${esc(f.imported_by || '')}</td></tr>`).join('')}
       </tbody></table></div></details>` : ''}`;
+  $('#getnet-auto').addEventListener('change', (e) => guard(async () => {
+    await api('/api/admin/integracoes/getnet/automacao', { method: 'PUT', body: { auto: e.target.checked } });
+  }));
+  const sbtn = $('#btn-getnet-sync');
+  sbtn.addEventListener('click', () => guard(async () => {
+    sbtn.disabled = true;
+    sbtn.textContent = 'Buscando na Getnet…';
+    try {
+      const r = await api('/api/admin/integracoes/getnet/buscar', { method: 'POST', body: {} });
+      GETNET_RESULT = { results: r.results.concat(r.problems.map((p) => ({ file: 'Aviso', error: p }))) };
+      if (!r.results.length && !r.problems.length) GETNET_RESULT = { results: [{ file: 'Diretório', duplicate: true }] };
+    } finally { sbtn.disabled = false; }
+    renderGetnetCard();
+  }));
   const btn = $('#btn-getnet');
   btn.addEventListener('click', () => guard(async () => {
     const list = [...$('#getnet-files').files];

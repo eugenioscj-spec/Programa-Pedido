@@ -89,3 +89,47 @@ test('Getnet: importa sem duplicar, separa crédito e débito por loja e entra n
   assert.deepEqual([day('Loja 2').check.debito.ok, day('Loja 2').check.debito.diff], [false, 50]);
   assert.equal(day('Loja 2').check.credito.ok, true, 'sem crédito nos dois lados');
 });
+
+test('Getnet V10.3: voucher (VA/VR) separado de crédito e débito; pré-pago débito conta como débito', () => {
+  const { modality } = require('../src/getnet');
+  assert.deepEqual(['VV', 'VE', 'VM', 'PT', 'PN', 'SM', 'PC', 'ED'].map(modality), ['voucher', 'voucher', 'voucher', 'debito', 'debito', 'credito', 'credito', 'debito']);
+  const db = openDatabase(':memory:');
+  const lines = [header('2026-12-16'), rv('17260954', '000000301', 'VE', '2026-12-15', '2026-12-16', 4000, 3800, 200),
+    cv('17260954', '000000301', '000000000031', '2026-12-15', 4000, 200)];
+  lines.push(trailer(lines.length + 1));
+  createGetnet(db).importFile({ name: 'v.txt', buffer: Buffer.from(lines.join('\n'), 'latin1') });
+  const d = createGetnet(db).daySales(['17260954'], '2026-12-15');
+  assert.deepEqual([d.voucher, d.credito, d.debito], [4000, 0, 0]);
+});
+
+test('Getnet: busca os arquivos no diretório SFTP, importa só os novos, guarda a identificação do servidor e para se ela mudar', async () => {
+  const { createGetnetSync } = require('../src/getnet-sync');
+  const db = openDatabase(':memory:');
+  const env = { GETNET_SFTP_HOST: 'sftp.exemplo', GETNET_SFTP_USUARIO: 'u', GETNET_SFTP_SENHA: 'p', GETNET_SFTP_PASTA: '/saida' };
+  const files = { 'GETNET_20261215.TXT': Buffer.from(sampleFile(), 'latin1') };
+  let hostKey = 'abc123';
+  const reads = [];
+  const connect = async (cfg, { expectedHostKey }) => {
+    assert.deepEqual([cfg.host, cfg.username, cfg.password, cfg.port], ['sftp.exemplo', 'u', 'p', 22]);
+    if (expectedHostKey && expectedHostKey !== hostKey) throw new Error('Handshake failed: host key verification failed');
+    return { hostKey, close() {},
+      list: async (dir) => { assert.equal(dir, '/saida'); return [{ name: 'antigos', isDir: true }, ...Object.keys(files).map((name) => ({ name, size: files[name].length, isDir: false }))]; },
+      read: async (p) => { reads.push(p); return files[p.split('/').pop()]; } };
+  };
+  const sync = createGetnetSync(db, { env, connect, log: () => {} });
+  assert.equal(sync.configured(), true);
+  const r1 = await sync.run();
+  assert.deepEqual(r1.problems, []);
+  assert.equal(r1.results[0].sales, 5);
+  assert.deepEqual(reads, ['/saida/GETNET_20261215.TXT']);
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'getnet_sftp_hostkey'").get().value, 'abc123');
+  files['GETNET_20261216.TXT'] = Buffer.from([header('2026-12-16'), trailer(2)].join('\n'), 'latin1');
+  const r2 = await sync.run();
+  assert.deepEqual(r2.results.map((x) => x.file), ['GETNET_20261216.TXT'], 'só o arquivo novo');
+  hostKey = 'outro';
+  const r3 = await sync.run();
+  assert.match(r3.problems.join(' '), /MUDOU/);
+  assert.equal(r3.run.status, 'erro');
+  const none = await createGetnetSync(db, { env: {}, connect, log: () => {} }).run();
+  assert.match(none.problems.join(' '), /GETNET_SFTP_HOST/);
+});

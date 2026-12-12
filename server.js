@@ -54,6 +54,7 @@ app.locals.sync.start();
 app.locals.itauSync.start();
 app.locals.redeSync.start();
 app.locals.santanderSync.start();
+app.locals.getnetSync.start();
 
 const server = app.listen(PORT, () => {
   console.log(`Oggi Pedidos B2B rodando em http://localhost:${PORT}`);

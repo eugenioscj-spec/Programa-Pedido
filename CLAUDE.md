@@ -13,7 +13,8 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
 - Variáveis no Render (o usuário cadastra; nunca pedir no chat): `CPLUG_EMPRESA/USUARIO/SENHA`,
   `REDE_CLIENT_ID/SECRET`, `REDE_USUARIO/SENHA` (produção), `ITAU_CLIENT_ID/SECRET`, `ITAU_CONTAS`
   (agência/conta-dígito) + Secret Files `itau.crt`/`itau.key`, `SANTANDER_CLIENT_ID/SECRET/AMBIENTE/CERT_PFX/CERT_SENHA/CONTAS`
-  (mesmos nomes da consultoria), `REDE_AMBIENTE` (sandbox|producao), `REDE_PVS`, `ADMIN_EMAIL/PASSWORD` (apagar depois de usar).
+  (mesmos nomes da consultoria), `REDE_AMBIENTE` (sandbox|producao), `REDE_PVS`, `ADMIN_EMAIL/PASSWORD` (apagar depois de usar),
+  `GETNET_SFTP_HOST/PORTA/USUARIO/SENHA/PASTA` (ou `GETNET_SFTP_CHAVE` + `GETNET_SFTP_FRASE`): diretório do Extrato Eletrônico.
 
 ## Decisões já tomadas (não mudar sem perguntar)
 - Regra do dono: não decidir sozinho nada que mude números contábeis; planejar e esperar o OK.
@@ -86,8 +87,14 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
   2 ECs), pelo manual/layout V10 de 2022 que o dono achou ("CEADM100", 400 posições; 0 header, 1 RV, 2 CV por parcela,
   3 ajuste, 4 antecipação, 5 operação PG/CS/GV, 6 UR, 9 trailer; valores 12N em centavos — CONFERIR no 1º arquivo real).
   Débito = produtos SR/SE/ED (+ carnê PV/PM/PE); o resto é crédito. Arquivo enviado em Integrações → Getnet (sem duplicar,
-  pelo hash). A Conferência compara o cartão do CPlug com Rede + Getnet (out.cards). Falta: entrega automática (caixa
-  postal/SFTP), depósito da Getnet no Santander na conferência (ver o texto da linha no extrato), domicílio e taxas.
+  pelo hash). A Conferência compara o cartão do CPlug com Rede + Getnet (out.cards).
+  12/12/2026: Getnet HABILITOU os 2 ECs (protocolos concluídos; envio em até 5 dias úteis "para o diretório informado").
+  Manual V10.3 (08/2026) conferido: mesmas posições nos campos usados; tipo de pagamento PF/LQ/PD/CI; reg. 5 bruto em 67-78;
+  novos produtos pré-pago (PT/PN/PO = débito) e VOUCHER VM/VV/VE (VA/VR, modality 'voucher', fora de crédito/débito).
+  Busca automática por SFTP (`src/getnet-sync.js`, pacote ssh2): lista a pasta, baixa só arquivos ainda não importados
+  (pelo nome), nunca apaga; guarda a impressão do servidor (settings getnet_sftp_hostkey) e PARA se mudar; a cada 3 h
+  6h–22h (setting getnet_auto). Testado contra servidor SFTP local. Falta: 1º arquivo real (conferir valores), depósito da
+  Getnet no Santander na conferência (ver o texto da linha no extrato), domicílio e taxas.
 - Conferência (18/11/2026, menu "Conferência"; `src/conciliacao.js` + `src/rede-sync.js`, migração 16): VALOR EXATO
   (decisão do dono: diferença zero; se as inconsistências forem muitas, rever). Por loja e dia: crédito/débito CPlug × Rede
   (bruto aprovado); Pix CPlug × "PIX QR CODE RECEBIDO" no Itaú da loja; depósito: líquido do débito + crédito antecipado

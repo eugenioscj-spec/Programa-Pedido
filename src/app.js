@@ -95,6 +95,8 @@ function createApp(db, { testMode = false } = {}) {
   const redeSync = require('./rede-sync').createRedeSync(db);
   const santanderSync = require('./santander-sync').createSantanderSync(db, bank);
   app.locals.santanderSync = santanderSync;
+  const getnetSync = require('./getnet-sync').createGetnetSync(db);
+  app.locals.getnetSync = getnetSync;
   app.locals.redeSync = redeSync;
   const conciliacao = require('./conciliacao').createConciliacao(db);
   const stores = require('./stores').createStores(db, accounts);
@@ -1153,7 +1155,16 @@ function createApp(db, { testMode = false } = {}) {
 
   // ---------- admin: Getnet — Extrato Eletrônico (arquivo TXT diário; por enquanto enviado pela tela) ----------
   const getnetEE = require('./getnet').createGetnet(db);
-  admin.get('/integracoes/getnet', (req, res) => res.json(getnetEE.status()));
+  admin.get('/integracoes/getnet', (req, res) => res.json({ ...getnetEE.status(), sftp: getnetSync.status() }));
+  admin.post('/integracoes/getnet/buscar', async (req, res) => {
+    const r = await getnetSync.run({ kind: 'manual', user: req.admin.name });
+    if (r.busy) throw new BusinessError('Já existe uma busca da Getnet em andamento.');
+    res.json(r);
+  });
+  admin.put('/integracoes/getnet/automacao', (req, res) => {
+    db.prepare("INSERT INTO settings (key, value) VALUES ('getnet_auto', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(req.body?.auto ? '1' : '0');
+    res.json({ auto: !!req.body?.auto });
+  });
   admin.post('/integracoes/getnet/importar', (req, res) => {
     const files = (Array.isArray(req.body?.files) ? req.body.files : []).slice(0, 60);
     if (!files.length) throw new BusinessError('Escolha ao menos um arquivo do Extrato Eletrônico (.txt).');
