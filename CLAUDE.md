@@ -81,7 +81,7 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
   GELARE LOJA MT01 (CNPJ 0001-65, Loja 1 - Centro); EC 17260954 = GELARE HUB MT02 (CNPJ 0002-46, Loja 2 - Buritis).
   A Getnet não tem API de vendas para maquininha: o caminho é o EXTRATO ELETRÔNICO (arquivo diário em layout fixo, todos os
   ECs do CNPJ matriz; 1º arquivo traz os últimos 10 dias). Pedido de habilitação feito em 12/12/2026, protocolo
-  1-101622791308 (até 7 dias úteis; status por e-mail; suporte gtrtef@getnet.com.br com o protocolo no assunto).
+  1-101622791308 + um 2º pedido 1-101622895168 (e-mail diz cadastro em até 2 dias úteis; status por e-mail; suporte gtrtef@getnet.com.br com o protocolo no assunto).
   Falta: forma de entrega (SFTP/e-mail), manual do layout atual, 1º arquivo → construir a leitura e ligar na Conferência
   (CPlug × Getnet × depósito no Santander). Confirmar com o dono o domicílio bancário (Santander) e a tabela de taxas.
 - Conferência (18/11/2026, menu "Conferência"; `src/conciliacao.js` + `src/rede-sync.js`, migração 16): VALOR EXATO
