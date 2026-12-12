@@ -142,6 +142,12 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
 14. Vale-alimentação e refeição (12/12/2026): o dono quer aceitar VA/VR nas maquininhas Getnet → lembrá-lo de AVISAR A GERENTE
     do Santander/Getnet. Cada bandeira (Alelo, Pluxee/Sodexo, Ticket, VR etc.) costuma exigir credenciamento próprio, com taxa
     e prazo de recebimento diferentes do cartão: pedir as taxas e prazos para a conferência.
+15. Marketing / Instagram (12/12/2026, AINDA NÃO INICIAR: o dono está desenhando a proposta): "equipe de marketing" automática
+    no sistema — estrategista, redator (IA), designer (modelos da marca + fotos reais), editor de vídeo, social media (API
+    oficial do Instagram: publicação e métricas), comunidade (comentários/DM) e analista (Instagram × vendas CPlug).
+    UMA conta de Instagram para as 2 lojas de Sinop; conta profissional já ligada ao Meta. Vídeos gravados pela equipe da loja
+    = fase avançada. O dono vai mandar o manual de marca da franquia e talvez o acesso à plataforma de criativos
+    (senha só no Render, nunca no chat; confirmar se a franquia permite acesso automático).
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e
     alertas, relatório automático de segunda-feira, cópia de segurança fora do Render, feriados no "dia útil".
