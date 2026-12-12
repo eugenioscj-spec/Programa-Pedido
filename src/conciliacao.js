@@ -1,6 +1,7 @@
 'use strict';
 
-// Conferência diária por loja: CPlug (o que o caixa registrou) × Rede (o que a maquininha vendeu) × Itaú (o que caiu).
+// Conferência diária por loja: CPlug (o que o caixa registrou) × maquininhas (Rede e Getnet) × Itaú (o que caiu).
+// Getnet (12/2026): vendas pelo Extrato Eletrônico (src/getnet.js); o cartão do CPlug é comparado com Rede + Getnet.
 // Regra combinada com o dono (18/11/2026): valor EXATO (diferença zero). Só compara: não lança nada.
 //   Cartão:   crédito CPlug = crédito Rede (bruto aprovado); débito CPlug = débito Rede.
 //   Pix:      Pix CPlug = "PIX QR CODE RECEBIDO" no Itaú da loja, no mesmo dia.
@@ -11,6 +12,7 @@
 const T = require('./time');
 const { nextBusinessDay } = require('./receivables');
 const { parseAccount } = require('./itau');
+const { createGetnet } = require('./getnet');
 
 const fold = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 function bucket(method) {
@@ -26,6 +28,7 @@ const REDE_LINE = /RECEBIMENTO REDE\s+(\S+)\s+(DB|AT|CD)0*(\d{6,})/i;
 const PIX_LINE = /PIX QR CODE RECEBIDO/i;
 
 function createConciliacao(db) {
+  const getnet = createGetnet(db);
   function stores() {
     const locs = db.prepare("SELECT * FROM locations WHERE kind = 'loja' AND active = 1 ORDER BY name").all();
     let contas = {};
@@ -34,11 +37,12 @@ function createConciliacao(db) {
     return locs.map((l) => {
       const cplug = db.prepare("SELECT id FROM int_stores WHERE source = 'cplug' AND location_id = ?").get(l.id);
       const pvs = db.prepare("SELECT external_id FROM int_stores WHERE source = 'rede' AND location_id = ?").all(l.id).map((r) => r.external_id);
+      const ecs = db.prepare("SELECT external_id FROM int_stores WHERE source = 'getnet' AND location_id = ?").all(l.id).map((r) => r.external_id);
       // conta do Itaú: a da ficha da loja (Lojas → cadastro); se não tiver, a configuração antiga
       const acc = l.itau_account ? parseAccount(l.itau_account) : null;
       const want = acc ? digits(`${acc.number}${acc.digit}`) : digits(contas[l.name]);
       const bankAcc = want ? banks.find((b) => digits(b.account_number).endsWith(want)) : null;
-      return { location_id: l.id, name: l.name, cplug_store_id: cplug ? cplug.id : null, pvs, bank_account: bankAcc || null, bank_account_hint: acc ? acc.label : (contas[l.name] || null) };
+      return { location_id: l.id, name: l.name, cplug_store_id: cplug ? cplug.id : null, pvs, ecs, bank_account: bankAcc || null, bank_account_hint: acc ? acc.label : (contas[l.name] || null) };
     });
   }
 
@@ -71,6 +75,15 @@ function createConciliacao(db) {
         out.rede = r;
       }
     }
+    // Getnet (Extrato Eletrônico)
+    if (store.ecs && store.ecs.length && getnet.covers(store.ecs, date)) out.getnet = getnet.daySales(store.ecs, date);
+    // Maquininhas somadas (Rede + Getnet): o que o CPlug registrou em cartão tem de bater com a soma
+    if (out.rede || out.getnet) {
+      out.cards = { credito: (out.rede ? out.rede.credito : 0) + (out.getnet ? out.getnet.credito : 0),
+        debito: (out.rede ? out.rede.debito : 0) + (out.getnet ? out.getnet.debito : 0),
+        fees: (out.rede ? out.rede.fee + out.rede.other : 0) + (out.getnet ? out.getnet.mdr : 0),
+        cancelled_count: (out.rede ? out.rede.cancelled_count : 0) + (out.getnet ? out.getnet.cancelled_count : 0) };
+    }
     // Itaú (Pix do dia)
     if (store.bank_account && covered(store.bank_account.id, date)) {
       const txs = db.prepare('SELECT description, amount_cents FROM bank_transactions WHERE bank_account_id = ? AND posted_date = ?').all(store.bank_account.id, date);
@@ -79,8 +92,8 @@ function createConciliacao(db) {
     // Comparações (valor exato)
     const cmp = (a, b) => (a === undefined || b === undefined ? null : { a, b, diff: a - b, ok: a === b });
     out.check = {
-      credito: out.cplug && out.rede ? cmp(out.cplug.credito, out.rede.credito) : null,
-      debito: out.cplug && out.rede ? cmp(out.cplug.debito, out.rede.debito) : null,
+      credito: out.cplug && out.cards ? cmp(out.cplug.credito, out.cards.credito) : null,
+      debito: out.cplug && out.cards ? cmp(out.cplug.debito, out.cards.debito) : null,
       pix: out.cplug && out.itau ? cmp(out.cplug.pix, out.itau.pix) : null,
     };
     out.deposit_date = out.rede ? nextBusinessDay(date) : null;
@@ -125,7 +138,7 @@ function createConciliacao(db) {
       for (const d of days) if (d.deposit_date && depByDate[d.deposit_date]) d.deposit = { date: d.deposit_date, ok: depByDate[d.deposit_date].ok };
       const all = days.flatMap((d) => Object.values(d.check).filter(Boolean)).concat(deps.filter((x) => x.ok !== null).map((x) => ({ ok: x.ok })));
       return {
-        location_id: s.location_id, name: s.name, pvs: s.pvs, bank_account: s.bank_account ? s.bank_account.name : null, bank_account_hint: s.bank_account_hint,
+        location_id: s.location_id, name: s.name, pvs: s.pvs, ecs: s.ecs, bank_account: s.bank_account ? s.bank_account.name : null, bank_account_hint: s.bank_account_hint,
         has_cplug: !!s.cplug_store_id, days, deposits: deps,
         summary: { checks: all.length, ok: all.filter((c) => c.ok).length, diff: all.filter((c) => !c.ok).length },
       };

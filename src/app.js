@@ -1151,6 +1151,19 @@ function createApp(db, { testMode = false } = {}) {
     res.type('application/json').send(JSON.stringify(santanderLast, null, 1));
   });
 
+  // ---------- admin: Getnet — Extrato Eletrônico (arquivo TXT diário; por enquanto enviado pela tela) ----------
+  const getnetEE = require('./getnet').createGetnet(db);
+  admin.get('/integracoes/getnet', (req, res) => res.json(getnetEE.status()));
+  admin.post('/integracoes/getnet/importar', (req, res) => {
+    const files = (Array.isArray(req.body?.files) ? req.body.files : []).slice(0, 60);
+    if (!files.length) throw new BusinessError('Escolha ao menos um arquivo do Extrato Eletrônico (.txt).');
+    const results = files.map((f) => {
+      const name = U.cleanText(f.name, 120) || 'extrato-getnet.txt';
+      try { return getnetEE.importFile({ name, buffer: Buffer.from(String(f.data || ''), 'base64'), user: req.admin.name }); } catch (e) { return { file: name, error: e.message }; }
+    });
+    res.json({ results });
+  });
+
   // ---------- admin: Rede — rotina diária (guarda as vendas) ----------
   admin.get('/integracoes/rede/rotina', (req, res) => {
     res.json({

@@ -8,7 +8,7 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
 - Render (plano pago, com disco `/data`, `DB_PATH=/data/oggi.db`). Publica sozinho a cada push na branch
   **`claude/oggi-sorvetes-b2b-ordering-lbo3ri`** (é nela que se trabalha; não há PR).
 - Node 22, Express 5, better-sqlite3, front-end em JS puro (`public/`). Testes: `npm test` (node:test) — rodar antes de enviar.
-- Migrações versionadas em `src/migrations.js` (cópia de segurança automática antes de migrar). Hoje: versão 19.
+- Migrações versionadas em `src/migrations.js` (cópia de segurança automática antes de migrar). Hoje: versão 20.
 - Datas sempre por `src/time.js`. Kardex imutável (correção = estorno). Dinheiro em centavos.
 - Variáveis no Render (o usuário cadastra; nunca pedir no chat): `CPLUG_EMPRESA/USUARIO/SENHA`,
   `REDE_CLIENT_ID/SECRET`, `REDE_USUARIO/SENHA` (produção), `ITAU_CLIENT_ID/SECRET`, `ITAU_CONTAS`
@@ -82,8 +82,12 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
   A Getnet não tem API de vendas para maquininha: o caminho é o EXTRATO ELETRÔNICO (arquivo diário em layout fixo, todos os
   ECs do CNPJ matriz; 1º arquivo traz os últimos 10 dias). Pedido de habilitação feito em 12/12/2026, protocolo
   1-101622791308 + um 2º pedido 1-101622895168 (e-mail diz cadastro em até 2 dias úteis; status por e-mail; suporte gtrtef@getnet.com.br com o protocolo no assunto).
-  Falta: forma de entrega (SFTP/e-mail), manual do layout atual, 1º arquivo → construir a leitura e ligar na Conferência
-  (CPlug × Getnet × depósito no Santander). Confirmar com o dono o domicílio bancário (Santander) e a tabela de taxas.
+  12/12/2026: leitura PRONTA (`src/getnet.js`, migração 20: getnet_files/rv/cv/adjust/ops; int_stores source 'getnet' com os
+  2 ECs), pelo manual/layout V10 de 2022 que o dono achou ("CEADM100", 400 posições; 0 header, 1 RV, 2 CV por parcela,
+  3 ajuste, 4 antecipação, 5 operação PG/CS/GV, 6 UR, 9 trailer; valores 12N em centavos — CONFERIR no 1º arquivo real).
+  Débito = produtos SR/SE/ED (+ carnê PV/PM/PE); o resto é crédito. Arquivo enviado em Integrações → Getnet (sem duplicar,
+  pelo hash). A Conferência compara o cartão do CPlug com Rede + Getnet (out.cards). Falta: entrega automática (caixa
+  postal/SFTP), depósito da Getnet no Santander na conferência (ver o texto da linha no extrato), domicílio e taxas.
 - Conferência (18/11/2026, menu "Conferência"; `src/conciliacao.js` + `src/rede-sync.js`, migração 16): VALOR EXATO
   (decisão do dono: diferença zero; se as inconsistências forem muitas, rever). Por loja e dia: crédito/débito CPlug × Rede
   (bruto aprovado); Pix CPlug × "PIX QR CODE RECEBIDO" no Itaú da loja; depósito: líquido do débito + crédito antecipado

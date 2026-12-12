@@ -1031,6 +1031,61 @@ const MIGRATIONS = [
       all.sort((a, b) => key(a.name) - key(b.name) || a.name.localeCompare(b.name)).forEach((a, i) => upd.run(i + 1, a.id));
     },
   },
+  {
+    version: 20,
+    name: 'Getnet: Extrato Eletrônico (arquivos, resumos, vendas, ajustes, pagamentos) e lojas pelo número do estabelecimento',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS getnet_files (
+          id            INTEGER PRIMARY KEY,
+          file_name     TEXT,
+          file_hash     TEXT NOT NULL UNIQUE,
+          movement_date TEXT,
+          sequence      INTEGER,
+          version       TEXT,
+          records       INTEGER NOT NULL DEFAULT 0,
+          sales         INTEGER NOT NULL DEFAULT 0,
+          imported_by   TEXT,
+          imported_at   TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE TABLE IF NOT EXISTS getnet_rv (
+          id INTEGER PRIMARY KEY, ec TEXT NOT NULL, rv TEXT NOT NULL, installment INTEGER NOT NULL DEFAULT 1, installments INTEGER NOT NULL DEFAULT 1,
+          product TEXT, capture TEXT, rv_date TEXT, pay_date TEXT, pay_type TEXT, bank TEXT, agency TEXT, account TEXT,
+          gross_cents INTEGER NOT NULL DEFAULT 0, net_cents INTEGER NOT NULL DEFAULT 0, fee_cents INTEGER NOT NULL DEFAULT 0,
+          discount_cents INTEGER NOT NULL DEFAULT 0, credit_cents INTEGER NOT NULL DEFAULT 0, charges_cents INTEGER NOT NULL DEFAULT 0,
+          file_id INTEGER REFERENCES getnet_files(id), updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+          UNIQUE (ec, rv, installment)
+        );
+        CREATE TABLE IF NOT EXISTS getnet_cv (
+          id INTEGER PRIMARY KEY, ec TEXT NOT NULL, rv TEXT, nsu TEXT NOT NULL, txn_date TEXT NOT NULL, txn_time TEXT,
+          installment INTEGER NOT NULL DEFAULT 1, installments INTEGER NOT NULL DEFAULT 1,
+          amount_cents INTEGER NOT NULL DEFAULT 0, installment_cents INTEGER NOT NULL DEFAULT 0, mdr_cents INTEGER NOT NULL DEFAULT 0,
+          pay_date TEXT, product TEXT, modality TEXT, auth TEXT, capture TEXT, status TEXT, terminal TEXT, card TEXT, wallet TEXT,
+          file_id INTEGER REFERENCES getnet_files(id), updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+          UNIQUE (ec, nsu, txn_date, installment)
+        );
+        CREATE INDEX IF NOT EXISTS idx_getnet_cv_date ON getnet_cv(txn_date, ec);
+        CREATE TABLE IF NOT EXISTS getnet_adjust (
+          id INTEGER PRIMARY KEY, ec TEXT NOT NULL, rv TEXT, rv_date TEXT, pay_date TEXT, adjust_id TEXT, reason TEXT,
+          value_cents INTEGER NOT NULL DEFAULT 0, mdr_cents INTEGER NOT NULL DEFAULT 0, nsu TEXT, txn_date TEXT, pay_type TEXT, description TEXT,
+          file_id INTEGER REFERENCES getnet_files(id),
+          UNIQUE (ec, rv, adjust_id, reason, value_cents)
+        );
+        CREATE TABLE IF NOT EXISTS getnet_ops (
+          id INTEGER PRIMARY KEY, ec TEXT NOT NULL, op_number TEXT, op_type TEXT, movement TEXT, op_date TEXT, credit_date TEXT,
+          gross_cents INTEGER NOT NULL DEFAULT 0, cost_cents INTEGER NOT NULL DEFAULT 0, net_cents INTEGER NOT NULL DEFAULT 0,
+          bank TEXT, agency TEXT, account TEXT, file_id INTEGER REFERENCES getnet_files(id),
+          UNIQUE (ec, op_number, op_type, movement)
+        );
+      `);
+      // Estabelecimentos (dono, 12/12/2026): EC 16977841 = GELARE LOJA MT01 (Loja 1 - Centro); EC 17260954 = GELARE HUB MT02 (Loja 2 - Buritis)
+      const lojas = db.prepare("SELECT id, name FROM locations WHERE kind = 'loja' ORDER BY id").all();
+      const loja = (n) => (lojas.find((l) => new RegExp(`^Loja ${n}\\b`, 'i').test(l.name)) || lojas[n - 1] || {}).id || null;
+      const ins = db.prepare("INSERT OR IGNORE INTO int_stores (source, external_id, name, cnpj, location_id) VALUES ('getnet', ?, ?, ?, ?)");
+      ins.run('16977841', 'GELARE LOJA MT01', '63532954000165', loja(1));
+      ins.run('17260954', 'GELARE HUB MT02', '63532954000246', loja(2));
+    },
+  },
 ];
 
 const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

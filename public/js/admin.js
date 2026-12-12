@@ -1744,10 +1744,12 @@ async function renderIntegrations() {
     <div id="int-result">${r ? integrationResult(r) : ''}</div>
     <div class="card" id="rede-card"><div class="empty">Carregando…</div></div>
     <div class="card" id="itau-card"><div class="empty">Carregando…</div></div>
-    <div class="card" id="santander-card"><div class="empty">Carregando…</div></div>`;
+    <div class="card" id="santander-card"><div class="empty">Carregando…</div></div>
+    <div class="card" id="getnet-card"><div class="empty">Carregando…</div></div>`;
   renderRedeCard();
   renderItauCard();
   renderSantanderCard();
+  renderGetnetCard();
   renderAutoCard();
   $('#int-date').addEventListener('change', (e) => { INT.date = e.target.value; });
   const btn = $('#btn-int-test');
@@ -1931,6 +1933,47 @@ async function renderSantanderCard() {
       btn.disabled = false;
     }
     renderSantanderCard();
+  }));
+}
+
+// Getnet: Extrato Eletrônico (arquivo TXT diário com vendas e pagamentos das duas lojas).
+let GETNET_RESULT = null;
+async function renderGetnetCard() {
+  const box = $('#getnet-card');
+  if (!box) return;
+  const st = await api('/api/admin/integracoes/getnet');
+  const r = GETNET_RESULT;
+  box.innerHTML = `
+    <h2 style="margin-top:0">Getnet (vendas das maquininhas)</h2>
+    <p class="small muted">A Getnet entrega as vendas pelo <strong>Extrato Eletrônico</strong>: um arquivo TXT por dia com as vendas, as taxas e os pagamentos dos estabelecimentos.
+      Até a entrega automática ser ligada, envie aqui os arquivos que chegarem. O mesmo arquivo enviado duas vezes não duplica.
+      As vendas entram na <strong>Conferência</strong> (CPlug × maquininhas).</p>
+    <p class="small">${st.stores.map((s) => `EC <strong>${esc(s.ec)}</strong> ${esc(s.name || '')} → ${s.location_name ? esc(s.location_name) : '<strong>sem loja</strong>'}`).join(' · ') || 'Nenhum estabelecimento ligado.'}</p>
+    <div class="row"><input type="file" id="getnet-files" accept=".txt,.TXT,.ret,.RET" multiple class="grow"><button id="btn-getnet">Enviar arquivos</button></div>
+    ${r ? `<div class="small" style="margin-top:8px">${r.results.map((x) => x.error ? `<div class="alert alert-error">${esc(x.file)}: ${esc(x.error)}</div>`
+      : `<div>${x.duplicate ? '↺' : '✅'} ${esc(x.file)}${x.movement_date ? ` (movimento de ${fmtDate(x.movement_date, false)})` : ''}: ${x.duplicate ? 'já tinha sido enviado' : `${x.sales} venda(s), ${x.payments || 0} pagamento(s), ${x.adjusts || 0} ajuste(s)`}${(x.warnings || []).length ? `<div class="muted">${x.warnings.map(esc).join('<br>')}</div>` : ''}</div>`).join('')}</div>` : ''}
+    ${st.days.length ? `<div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Dia</th><th>Loja</th><th class="num">Crédito</th><th class="num">Débito</th><th class="num">Taxa (MDR)</th><th class="num">Vendas</th></tr></thead><tbody>
+      ${st.days.map((d) => `<tr><td class="nowrap">${fmtDate(d.date, false)}</td><td class="small">${esc(d.location_name || `EC ${d.ec}`)}</td><td class="num">${money(d.credito)}</td><td class="num">${money(d.debito)}</td>
+        <td class="num">${money(d.mdr)}</td><td class="num">${d.vendas}${d.canceladas ? `<div class="small muted">${d.canceladas} cancelada(s)</div>` : ''}</td></tr>`).join('')}
+      </tbody></table></div>` : '<p class="small muted">Ainda não há vendas da Getnet no sistema.</p>'}
+    ${st.files.length ? `<details style="margin-top:8px"><summary class="small">Arquivos enviados (${st.files.length})</summary><div class="table-wrap"><table><thead><tr><th>Arquivo</th><th>Movimento</th><th class="num">Vendas</th><th>Enviado</th></tr></thead><tbody>
+      ${st.files.map((f) => `<tr><td class="small">${esc(f.file_name || '')}</td><td class="small">${f.movement_date ? fmtDate(f.movement_date, false) : '—'}</td><td class="num">${f.sales}</td><td class="small">${fmtDate(f.imported_at)} ${esc(f.imported_by || '')}</td></tr>`).join('')}
+      </tbody></table></div></details>` : ''}`;
+  const btn = $('#btn-getnet');
+  btn.addEventListener('click', () => guard(async () => {
+    const list = [...$('#getnet-files').files];
+    if (!list.length) throw new Error('Escolha os arquivos do Extrato Eletrônico da Getnet.');
+    btn.disabled = true;
+    try {
+      const files = await Promise.all(list.map((f) => new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve({ name: f.name, data: String(fr.result).split(',')[1] || '' });
+        fr.onerror = reject;
+        fr.readAsDataURL(f);
+      })));
+      GETNET_RESULT = await api('/api/admin/integracoes/getnet/importar', { method: 'POST', body: { files } });
+    } finally { btn.disabled = false; }
+    renderGetnetCard();
   }));
 }
 
@@ -2348,7 +2391,7 @@ async function renderConciliation() {
   app.innerHTML = `
     <div class="section-head"><h1>Conferência das lojas</h1><span class="spacer"></span>
       <input type="date" id="cf-from" value="${CF.from}" style="max-width:170px"> <input type="date" id="cf-to" value="${CF.to}" style="max-width:170px"></div>
-    <p class="small muted">Valor exato, dia a dia: <strong>cartão</strong> = CPlug × Rede (bruto); <strong>Pix</strong> = CPlug × "PIX QR CODE RECEBIDO" no Itaú da loja;
+    <p class="small muted">Valor exato, dia a dia: <strong>cartão</strong> = CPlug × maquininhas (Rede + Getnet, bruto); <strong>Pix</strong> = CPlug × "PIX QR CODE RECEBIDO" no Itaú da loja;
       <strong>depósito</strong> = líquido do débito e do crédito antecipado da Rede × "RECEBIMENTO REDE" no Itaú no dia útil seguinte. ✅ bateu · ❌ diferença (CPlug − outro) · — sem dados de um dos lados.</p>
     <div class="card small">
       <strong>Vendas da Rede:</strong> ${rt.configured ? `rotina ${rt.auto ? 'ligada' : 'desligada'} (busca os 3 últimos dias a partir das 6h, de 8 em 8 horas).` : 'configure a Rede em produção (REDE_PVS) para a rotina rodar.'}
@@ -2362,14 +2405,14 @@ async function renderConciliation() {
     ${d.stores.map((s) => `
       <div class="card">
         <h2 style="margin-top:0">${esc(s.name)} <span class="small muted">${s.summary.checks ? `${s.summary.ok} de ${s.summary.checks} conferências batem${s.summary.diff ? ` · <strong class="qty-neg">${s.summary.diff} com diferença</strong>` : ''}` : 'sem dados para conferir'}</span></h2>
-        <p class="small muted" style="margin-top:0">CPlug: ${s.has_cplug ? 'ligado' : '<strong>não ligado</strong> (Integrações → lojas)'} · Rede: ${s.pvs.length ? `PV ${s.pvs.map(esc).join(', ')}` : '<strong>sem PV</strong>'} ·
+        <p class="small muted" style="margin-top:0">CPlug: ${s.has_cplug ? 'ligado' : '<strong>não ligado</strong> (Integrações → lojas)'} · Rede: ${s.pvs.length ? `PV ${s.pvs.map(esc).join(', ')}` : '<strong>sem PV</strong>'} · Getnet: ${s.ecs && s.ecs.length ? `EC ${s.ecs.map(esc).join(', ')}` : '—'} ·
           Itaú: ${s.bank_account ? esc(s.bank_account) : `<strong>sem extrato</strong>${s.bank_account_hint ? ` (conta …${esc(s.bank_account_hint)}: importe o OFX em Financeiro → Bancos)` : ''}`}</p>
-        <div class="table-wrap"><table><thead><tr><th>Dia</th><th class="num">Crédito</th><th class="num">Débito</th><th class="num">Pix</th><th>Depósito Rede</th><th class="num">Descontos Rede</th><th class="num">Dinheiro (CPlug)</th></tr></thead><tbody>
-          ${s.days.filter((x) => x.cplug || x.rede || x.itau).map((x) => `<tr>
+        <div class="table-wrap"><table><thead><tr><th>Dia</th><th class="num">Crédito</th><th class="num">Débito</th><th class="num">Pix</th><th>Depósito Rede</th><th class="num">Taxas (maquininhas)</th><th class="num">Dinheiro (CPlug)</th></tr></thead><tbody>
+          ${s.days.filter((x) => x.cplug || x.rede || x.getnet || x.itau).map((x) => `<tr>
             <td class="nowrap">${fmtDate(x.date, false)}</td>
-            ${cell(x.check.credito, 'CPlug', 'Rede')}${cell(x.check.debito, 'CPlug', 'Rede')}${cell(x.check.pix, 'CPlug', 'Itaú')}
+            ${cell(x.check.credito, 'CPlug', 'maquininhas')}${cell(x.check.debito, 'CPlug', 'maquininhas')}${cell(x.check.pix, 'CPlug', 'Itaú')}
             ${depCell(x)}
-            <td class="num small">${x.rede ? `${money(x.rede.fee + x.rede.other)}${x.rede.cancelled_count ? `<div class="muted">${x.rede.cancelled_count} cancelada(s)</div>` : ''}` : '—'}</td>
+            <td class="num small">${x.cards ? `${money(x.cards.fees)}${x.cards.cancelled_count ? `<div class="muted">${x.cards.cancelled_count} cancelada(s)</div>` : ''}` : '—'}</td>
             <td class="num small">${x.cplug ? money(x.cplug.dinheiro) : '—'}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Sem dados no período.</td></tr>'}
         </tbody></table></div>
         ${s.deposits.length ? `<details style="margin-top:8px"><summary class="small">Depósitos da Rede no Itaú (${s.deposits.length})</summary><div class="table-wrap"><table>
