@@ -168,6 +168,55 @@ function createSync(db, { fetchDay = cplug.fetchDay, fetchCash = fetchDay === cp
     return db.prepare('SELECT * FROM sync_runs WHERE id = ?').get(runId);
   }
 
+  // Só o caixa (relatório Movimento de Caixa) dos dias pedidos, sem refazer as vendas. Para completar o histórico.
+  async function runCash(dates, kind = 'manual') {
+    if (running) return { busy: true, run: running };
+    if (!fetchCash) throw new Error('Leitura do caixa indisponível.');
+    const today = T.localDate();
+    dates = dates.filter((d) => d < today);
+    const runId = Number(db.prepare("INSERT INTO sync_runs (source, kind, dates) VALUES ('cplug_caixa', ?, ?)").run(kind, dates.join(',')).lastInsertRowid);
+    running = { id: runId, kind: `caixa-${kind}`, dates };
+    const problems = [];
+    let stores = 0;
+    try {
+      if (!configured()) throw new Error('Faltam as variáveis CPLUG_EMPRESA, CPLUG_USUARIO e CPLUG_SENHA no servidor.');
+      for (const date of dates) {
+        try {
+          const cash = await fetchCash({ date, empresa: env.CPLUG_EMPRESA, usuario: env.CPLUG_USUARIO, senha: env.CPLUG_SENHA });
+          for (const s of cash.stores) for (const e of s.errors) problems.push(`${s.name} ${date}: ${e}`);
+          for (const s of cash.stores) if (s.cash && s.cash.problems.length) problems.push(`${s.name} ${date}: ${s.cash.problems[0]}`);
+          stores = Math.max(stores, saveCash(cash));
+        } catch (e) {
+          problems.push(`${date}: ${e.message}`);
+          if (/login|variáveis|rob[oô]/i.test(e.message)) break;
+        }
+      }
+      db.prepare("UPDATE sync_runs SET finished_at = datetime('now'), status = ?, message = ?, stores = ? WHERE id = ?")
+        .run(problems.length ? (stores ? 'parcial' : 'erro') : 'ok', problems.join(' | ').slice(0, 1000) || null, stores, runId);
+    } catch (e) {
+      db.prepare("UPDATE sync_runs SET finished_at = datetime('now'), status = 'erro', message = ?, stores = ? WHERE id = ?")
+        .run(String(e.message).slice(0, 1000), stores, runId);
+      log(`CPlug caixa: busca ${kind} falhou: ${e.message}`);
+    } finally {
+      running = null;
+    }
+    return db.prepare('SELECT * FROM sync_runs WHERE id = ?').get(runId);
+  }
+
+  // Histórico do caixa: começa em caixa_desde (padrão 13/12/2026, pedido do dono) e vai até ontem.
+  const cashSince = () => {
+    const v = db.prepare("SELECT value FROM settings WHERE key = 'caixa_desde'").get()?.value;
+    return T.isDate(String(v || '')) ? v : '2026-12-13';
+  };
+  function missingCashDays(today = T.localDate()) {
+    const out = [];
+    const from = cashSince() > T.addDays(today, -62) ? cashSince() : T.addDays(today, -62);
+    for (let d = from; d < today; d = T.addDays(d, 1)) {
+      if (!db.prepare('SELECT 1 FROM cplug_cash_days WHERE date = ?').get(d)) out.push(d);
+    }
+    return out;
+  }
+
   // ---------- agenda ----------
   const lastRun = (kind, okOnly) => db.prepare(`SELECT * FROM sync_runs WHERE source = 'cplug' AND kind = ?
     ${okOnly ? "AND status IN ('ok', 'parcial')" : ''} ORDER BY id DESC LIMIT 1`).get(kind);
@@ -187,6 +236,12 @@ function createSync(db, { fetchDay = cplug.fetchDay, fetchCash = fetchDay === cp
       const last = lastRun('fechamento', false);
       if (missing.length && minutesSince(last && last.started_at) >= 30) return { kind: 'fechamento', dates: missing };
     }
+    // Caixas que faltam no histórico (no máximo 5 dias por vez; tenta de novo a cada 30 min, depois do fechamento).
+    if (hour >= 4 && fetchCash) {
+      const miss = missingCashDays(today).filter((d) => d < yesterday || hasDay(d));
+      const last = db.prepare("SELECT started_at FROM sync_runs WHERE source = 'cplug_caixa' ORDER BY id DESC LIMIT 1").get();
+      if (miss.length && minutesSince(last && last.started_at) >= 30) return { kind: 'caixa', dates: miss.slice(0, 5) };
+    }
     if (hour >= 8) {
       const last = lastRun('hoje', false);
       if (minutesSince(last && last.started_at) >= 60) return { kind: 'hoje', dates: [today] };
@@ -199,14 +254,14 @@ function createSync(db, { fetchDay = cplug.fetchDay, fetchCash = fetchDay === cp
     if (timer) return;
     const tick = () => {
       const job = due();
-      if (job && !running) run(job.dates, job.kind).catch(() => {});
+      if (job && !running) (job.kind === 'caixa' ? runCash(job.dates, 'auto') : run(job.dates, job.kind)).catch(() => {});
     };
     timer = setInterval(tick, everyMs);
     if (timer.unref) timer.unref();
     setTimeout(tick, 60 * 1000).unref?.();
   }
 
-  return { run, due, start, saveDay, saveCash, configured, isRunning: () => running };
+  return { run, runCash, missingCashDays, cashSince, due, start, saveDay, saveCash, configured, isRunning: () => running };
 }
 
 module.exports = { createSync, rank, tokens, cplugKind };

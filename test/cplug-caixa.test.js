@@ -141,3 +141,62 @@ test('caixa: dia de hoje não busca o caixa (ainda aberto) e falha no caixa não
   assert.equal(run.status, 'parcial');
   assert.match(run.message, /Caixa .*fora do ar/);
 });
+
+test('caixa: histórico desde 13/12 — acha os dias que faltam, busca só o caixa e a agenda completa sozinha', async () => {
+  const db = openDatabase(':memory:');
+  const T = require('../src/time');
+  const today = T.localDate();
+  const since = T.addDays(today, -4);
+  db.prepare("INSERT INTO settings (key, value) VALUES ('caixa_desde', ?)").run(since);
+  const loja1 = db.prepare("SELECT id FROM locations WHERE name LIKE 'Loja 1%'").get().id;
+  db.prepare("INSERT INTO int_stores (source, external_id, name, location_id) VALUES ('cplug', '1', 'MT TESTE CENTRO', ?)").run(loja1);
+  const pdf = await makePdf(LOJA);
+  const asked = [];
+  const sync = createSync(db, { fetchDay: async ({ date }) => ({ date, stores: [] }),
+    fetchCash: async ({ date }) => { asked.push(date); return { date, stores: [{ id: '1', name: 'MT TESTE CENTRO', cash: parseCashPdf(await pdfLines(pdf)), errors: [] }] }; },
+    env: { CPLUG_EMPRESA: '1', CPLUG_USUARIO: 'robo', CPLUG_SENHA: 'certa' }, log: () => {} });
+  assert.deepEqual(sync.missingCashDays(), [0, 1, 2, 3].map((i) => T.addDays(since, i)));
+  const r = await sync.runCash([T.addDays(since, 0), today], 'manual');
+  assert.equal(r.status, 'ok', r.message);
+  assert.deepEqual(asked, [since], 'hoje não (caixa ainda aberto)');
+  assert.deepEqual(sync.missingCashDays(), [1, 2, 3].map((i) => T.addDays(since, i)));
+  // agenda: de madrugada (5h em Cuiabá), busca os dias que faltam (ontem só depois do fechamento das vendas)
+  const at5 = new Date(`${today}T09:00:00Z`);
+  const job = sync.due(at5);
+  assert.equal(job.kind, 'fechamento', 'primeiro o fechamento das vendas');
+  db.prepare("INSERT INTO sync_runs (source, kind, dates, status, finished_at) VALUES ('cplug', 'fechamento', ?, 'ok', datetime('now'))").run(`${T.addDays(today, -2)},${T.addDays(today, -1)}`);
+  assert.equal(sync.due(at5), null, 'espera 30 min desde a última leitura do caixa');
+  db.prepare("UPDATE sync_runs SET started_at = datetime('now', '-1 hour') WHERE source = 'cplug_caixa'").run();
+  const job2 = sync.due(at5);
+  assert.deepEqual(job2, { kind: 'caixa', dates: [1, 2, 3].map((i) => T.addDays(since, i)) });
+  // a Conferência/histórico enxerga o dia lido
+  const [l1] = createConciliacao(db).report({ from: since, to: since });
+  assert.equal(l1.days[0].caixa.sessions.length, 3);
+});
+
+test('caixa: tela Caixas (histórico) responde com os dias lidos e o que falta', async () => {
+  const { createApp } = require('../src/app');
+  const { hashPassword } = require('../src/auth');
+  const T = require('../src/time');
+  const db = openDatabase(':memory:');
+  const day = T.addDays(T.localDate(), -2);
+  db.prepare("INSERT INTO settings (key, value) VALUES ('caixa_desde', ?)").run(day);
+  const loja1 = db.prepare("SELECT id FROM locations WHERE name LIKE 'Loja 1%'").get().id;
+  db.prepare("INSERT INTO int_stores (source, external_id, name, location_id) VALUES ('cplug', '1', 'MT TESTE CENTRO', ?)").run(loja1);
+  db.prepare("INSERT INTO admins (email, name, password_hash, role) VALUES ('m@x.com', 'Dono', ?, 'master')").run(hashPassword('senha-123456'));
+  const app = createApp(db);
+  app.locals.sync.saveCash({ date: day, stores: [{ id: '1', name: 'MT TESTE CENTRO', cash: parseCashPdf(await pdfLines(await makePdf(LOJA))), errors: [] }] });
+  const s = await new Promise((resolve) => { const srv = app.listen(0, () => resolve(srv)); });
+  try {
+    const base = `http://127.0.0.1:${s.address().port}`;
+    const login = await fetch(`${base}/api/admin/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'm@x.com', senha: 'senha-123456' }) });
+    const cookie = login.headers.get('set-cookie').split(';')[0];
+    const d = await (await fetch(`${base}/api/admin/lojas/caixas`, { headers: { cookie } })).json();
+    assert.equal(d.from, day);
+    assert.deepEqual(d.missing, [T.addDays(day, 1)]);
+    const l1 = d.stores.find((x) => x.location_id === loja1);
+    assert.equal(l1.days.length, 1);
+    assert.equal(l1.days[0].caixa.sessions.length, 3);
+    assert.equal(l1.caixa_ops.length, 2);
+  } finally { s.close(); }
+});

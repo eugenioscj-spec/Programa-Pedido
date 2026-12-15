@@ -1064,6 +1064,29 @@ function createApp(db, { testMode = false } = {}) {
   });
 
   // ---------- admin: vendas das lojas (o que o CPlug guardou) ----------
+  // Histórico do caixa (relatório Movimento de Caixa do CPlug), desde caixa_desde (13/12/2026). Só leitura.
+  admin.get('/lojas/caixas', (req, res) => {
+    const yesterday = T.addDays(T.localDate(), -1);
+    const to = T.isDate(String(req.query.to || '')) ? String(req.query.to) : yesterday;
+    let from = T.isDate(String(req.query.from || '')) ? String(req.query.from) : sync.cashSince();
+    if (from > to) from = to;
+    if (T.addDays(from, 366) < to) throw new BusinessError('Escolha um período de até 1 ano.');
+    const stores = conciliacao.report({ from, to, locationId: req.query.location_id || null }).map((s) => ({
+      location_id: s.location_id, name: s.name, has_cplug: s.has_cplug, caixa_ops: s.caixa_ops,
+      days: s.days.filter((d) => d.caixa).map((d) => ({ date: d.date, caixa: d.caixa, cplug_dinheiro: d.cplug ? d.cplug.dinheiro : null })),
+    }));
+    const runs = db.prepare("SELECT * FROM sync_runs WHERE source = 'cplug_caixa' OR (source = 'cplug' AND kind = 'fechamento') ORDER BY id DESC LIMIT 5").all();
+    res.json({ from, to, since: sync.cashSince(), missing: sync.missingCashDays(), running: !!sync.isRunning(), runs, stores });
+  });
+  admin.post('/lojas/caixas/buscar', (req, res) => {
+    if (sync.isRunning()) throw new BusinessError('Já existe uma busca do CPlug em andamento. Tente de novo em alguns minutos.', 409);
+    let dates = sync.missingCashDays();
+    if (T.isDate(String(req.body?.date || ''))) dates = [String(req.body.date)];
+    if (!dates.length) return res.json({ started: false, dates });
+    dates = dates.slice(0, 10);
+    sync.runCash(dates, 'manual').catch(() => {});
+    res.json({ started: true, dates });
+  });
   admin.get('/lojas/vendas', (req, res) => {
     const date = T.isDate(String(req.query.date || '')) ? String(req.query.date) : T.localDate();
     const lastWeek = T.addDays(date, -7);

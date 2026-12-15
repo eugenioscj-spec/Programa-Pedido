@@ -69,7 +69,7 @@ const isMaster = () => A.admin && A.admin.role === 'master';
 // Menu por áreas: cada área tem suas telas (submenu na segunda linha do topo).
 const GROUPS = {
   geral: { label: 'Visão geral', items: [['visao-geral', 'Painel executivo'], ['painel', 'Operação do dia']] },
-  lojas: { label: 'Lojas', items: [['vendas-lojas', 'Vendas'], ['conferencia', 'Conferência'], ['lojas', 'Cadastro das lojas']] },
+  lojas: { label: 'Lojas', items: [['vendas-lojas', 'Vendas'], ['conferencia', 'Conferência'], ['caixas', 'Caixas'], ['lojas', 'Cadastro das lojas']] },
   distribuicao: { label: 'Distribuição', items: [['pedidos', 'Pedidos', 'badge-novos'], ['clientes', 'Clientes', 'badge-clientes'], ['crm', 'CRM'],
     ['estoque', 'Estoque da câmara'], ['movimentar', 'Entrada / Saída'], ['movimentos', 'Histórico'], ['produtos', 'Produtos']] },
   financeiro: { label: 'Financeiro', items: [['financeiro', 'Financeiro']] },
@@ -115,6 +115,7 @@ function setView(view) {
     integracoes: renderIntegrations,
     'vendas-lojas': renderStoreSales,
     conferencia: renderConciliation,
+    caixas: renderCashHistory,
     lojas: renderStoresRegistry,
     registro: renderAudit,
     config: renderConfig,
@@ -2519,6 +2520,78 @@ async function renderConciliation() {
     btn.textContent = 'Buscando na Rede… (pode levar alguns minutos)';
     try { await api('/api/admin/integracoes/rede/rotina/buscar', { method: 'POST', body: { from: CF.from, to: CF.to } }); } finally { btn.disabled = false; }
     reload();
+  }));
+}
+
+// Histórico dos caixas (fechamento no CPlug): por dia e loja, cada abertura, diferença e alertas; resumo por operador.
+const CX = { from: null, to: null, loc: '' };
+async function renderCashHistory() {
+  const q = new URLSearchParams();
+  if (CX.from) q.set('from', CX.from);
+  if (CX.to) q.set('to', CX.to);
+  if (CX.loc) q.set('location_id', CX.loc);
+  const d = await api(`/api/admin/lojas/caixas?${q}`);
+  CX.from = d.from; CX.to = d.to;
+  const brl = (c) => (c === null || c === undefined ? '—' : money(c));
+  const hm = (t) => (t ? t.slice(0, 5) : '');
+  const sessionsRows = (day) => day.caixa.sessions.map((c) => {
+    const over = c.diff !== null && Math.abs(c.diff) > day.caixa.tolerance;
+    const other = ['debito', 'credito', 'voucher', 'outros'].filter((k) => (c.rows.diferenca || {})[k]);
+    return `<tr ${over || !c.closed_at || other.length ? 'style="background:#fdecea"' : ''}>
+      <td>${esc(c.operator || '—')}</td><td class="nowrap small">${hm(c.opened_at)} – ${c.closed_at ? hm(c.closed_at) : '<strong class="qty-neg">não fechado</strong>'}</td>
+      <td class="num">${brl(c.informed)}</td><td class="num">${brl(c.registered)}</td>
+      <td class="num">${over ? `<strong class="qty-neg">${brl(c.diff)}</strong>` : brl(c.diff)}${c.diff ? `<div class="small muted">${c.diff > 0 ? 'sobra' : 'falta'}</div>` : ''}</td>
+      <td class="num small">${money((c.rows.registrado || {}).debito || 0)}</td><td class="num small">${money((c.rows.registrado || {}).credito || 0)}</td>
+      <td class="num small">${money((c.rows.registrado || {}).outros || 0)}</td>
+      <td class="small">${other.map((k) => `<span class="qty-neg">dif. ${k === 'outros' ? 'Pix' : k} ${money(c.rows.diferenca[k])}</span>`).join('<br>')}</td></tr>`;
+  }).join('');
+  const lastRun = d.runs[0];
+  app.innerHTML = `
+    <div class="section-head"><h1>Caixas das lojas</h1><span class="spacer"></span>
+      <select id="cx-loc" style="max-width:200px"><option value="">Todas as lojas</option>${d.stores.map((s) => `<option value="${s.location_id}" ${String(CX.loc) === String(s.location_id) ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
+      <input type="date" id="cx-from" value="${d.from}" min="${d.since}" style="max-width:170px"> <input type="date" id="cx-to" value="${d.to}" style="max-width:170px"></div>
+    <p class="small muted">Fechamento de cada caixa no CPlug (relatório "Movimento de Caixa"), lido toda madrugada. <strong>Diferença</strong> = dinheiro contado pelo
+      funcionário − registrado pelo CPlug (positivo = sobra). O registrado do dinheiro inclui o fundo de troco e as sangrias. Alerta: diferença acima de
+      R$ 1,00, caixa não fechado ou diferença em cartão/Pix. Só consulta: nada é lançado no financeiro. Histórico desde ${fmtDate(d.since, false)}.</p>
+    <div class="card small">
+      ${d.running ? '<strong>Buscando no CPlug agora…</strong> atualize a página em alguns minutos.' : d.missing.length
+        ? `Faltam ${d.missing.length} dia(s) no histórico (${d.missing.slice(0, 6).map((x) => fmtDate(x, false)).join(', ')}${d.missing.length > 6 ? '…' : ''}). A busca automática completa sozinho de madrugada.`
+        : 'Histórico completo até ontem.'}
+      ${lastRun ? `<div class="muted">Última leitura: ${fmtDate(lastRun.started_at)} (${esc(lastRun.status || 'em andamento')})${lastRun.message ? ` — ${esc(lastRun.message)}` : ''}.</div>` : ''}
+      ${d.missing.length && !d.running ? '<button class="btn-secondary btn-sm" id="cx-fetch" style="margin-top:6px">Buscar os dias que faltam agora</button> <span class="muted">(leva cerca de 1 minuto por dia)</span>' : ''}
+    </div>
+    ${d.stores.map((s) => {
+      const days = [...s.days].reverse();
+      const alerts = days.reduce((a, x) => a + x.caixa.alerts.length, 0);
+      const diff = days.reduce((a, x) => a + x.caixa.cash_diff, 0);
+      return `<div class="card">
+        <h2 style="margin-top:0">${esc(s.name)} <span class="small muted">${days.length} dia(s) · ${days.reduce((a, x) => a + x.caixa.sessions.length, 0)} caixa(s) ·
+          soma das diferenças ${money(diff)}${alerts ? ` · <strong class="qty-neg">${alerts} alerta(s)</strong>` : ' · sem alertas'}</span></h2>
+        ${!s.has_cplug ? '<p class="muted">CPlug não ligado a esta loja (Integrações).</p>' : !days.length ? '<p class="muted">Nenhum caixa lido neste período.</p>' : `
+        ${s.caixa_ops.length ? `<h3>Por operador</h3><div class="table-wrap"><table><thead><tr><th>Operador</th><th class="num">Caixas</th><th class="num">Dias</th><th class="num">Soma das diferenças</th><th class="num">Acima de R$ 1,00</th><th class="num">Não fechados</th></tr></thead><tbody>
+          ${s.caixa_ops.map((o) => `<tr><td>${esc(o.operator)}</td><td class="num">${o.sessions}</td><td class="num">${o.days}</td><td class="num">${money(o.diff)}${o.abs !== Math.abs(o.diff) ? `<div class="small muted">em módulo ${money(o.abs)}</div>` : ''}</td>
+            <td class="num">${o.over ? `<strong class="qty-neg">${o.over}</strong>` : '0'}</td><td class="num">${o.open ? `<strong class="qty-neg">${o.open}</strong>` : '0'}</td></tr>`).join('')}
+        </tbody></table></div>` : ''}
+        <h3>Dia a dia</h3>
+        ${days.map((x) => `<details ${x.caixa.alerts.length ? 'open' : ''} style="margin-bottom:6px"><summary>
+            <strong>${fmtDate(x.date, false)}</strong> · ${x.caixa.sessions.length} caixa(s) · diferença ${money(x.caixa.cash_diff)}
+            ${x.caixa.alerts.length ? `· <strong class="qty-neg">⚠️ ${x.caixa.alerts.length} alerta(s)</strong>` : '· ✅'}
+            ${x.cplug_dinheiro !== null ? `<span class="small muted">· vendas em dinheiro no CPlug ${money(x.cplug_dinheiro)}</span>` : ''}</summary>
+          ${x.caixa.alerts.length ? `<ul class="small" style="margin:6px 0">${x.caixa.alerts.map((a) => `<li>${esc(a.text)}</li>`).join('')}</ul>` : ''}
+          ${x.caixa.sessions.length ? `<div class="table-wrap"><table><thead><tr><th>Operador</th><th>Horário</th><th class="num">Dinheiro contado</th><th class="num">Registrado</th><th class="num">Diferença</th><th class="num">Débito</th><th class="num">Crédito</th><th class="num">Pix/outros</th><th></th></tr></thead>
+            <tbody>${sessionsRows(x)}</tbody></table></div>` : '<p class="small muted">Nenhum caixa aberto neste dia.</p>'}
+        </details>`).join('')}`}
+      </div>`;
+    }).join('') || '<div class="empty">Nenhuma loja.</div>'}`;
+  const reload = () => guard(renderCashHistory);
+  $('#cx-from').addEventListener('change', (e) => { CX.from = e.target.value; reload(); });
+  $('#cx-to').addEventListener('change', (e) => { CX.to = e.target.value; reload(); });
+  $('#cx-loc').addEventListener('change', (e) => { CX.loc = e.target.value; reload(); });
+  const btn = $('#cx-fetch');
+  if (btn) btn.addEventListener('click', () => guard(async () => {
+    btn.disabled = true;
+    const r = await api('/api/admin/lojas/caixas/buscar', { method: 'POST', body: {} });
+    btn.textContent = r.started ? `Buscando ${r.dates.length} dia(s)… atualize a página em alguns minutos` : 'Nada a buscar';
   }));
 }
 
