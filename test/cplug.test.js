@@ -181,7 +181,11 @@ test('diagnóstico do caixa: acha o relatório no menu, gera com o dia e não ab
         assert.equal(form._token, sess.token);
         assert.equal(form.dt_start, '14/12/2026');
         return send(200, `<script>var t = $('.t').DataTable({ "data": [{"operador":"ANA","abertura":"R$ 200,00","sangrias":"R$ 300,00","fechamento":"R$ 812,50"}] });</script>
-          <a href="/sistema/relatorios/fechamento-caixa/55">Ver caixa</a><a href="/sistema/caixa/55/fechar">Fechar</a>`);
+          <a href="/sistema/relatorios/fechamento-caixa/55">Ver caixa</a><a href="/sistema/caixa/55/fechar">Fechar</a>
+          <embed src="/sistema/relatorios/fechamento-caixa/pdf/2026-12-14/2026-12-14/0" alt="pdf">`);
+      }
+      if (req.url === '/sistema/relatorios/fechamento-caixa/pdf/2026-12-14/2026-12-14/0') {
+        res.writeHead(200, { 'Content-Type': 'application/pdf' }); return res.end(Buffer.from('%PDF-1.4 teste'));
       }
       if (req.url === '/sistema/relatorios/fechamento-caixa/55') return send(200, '<table><tr><th>Hora</th><th>Tipo</th><th>Valor</th></tr><tr><td>15:02</td><td>Sangria</td><td>R$ 300,00</td></tr></table>');
       return send(404, 'não achei');
@@ -195,6 +199,7 @@ test('diagnóstico do caixa: acha o relatório no menu, gera com o dia e não ab
   const probe = r.stores[0].probes.find((p) => p.path === '/sistema/relatorios/fechamento-caixa');
   assert.equal(probe.result.data[0].items[0].fechamento, 'R$ 812,50');
   assert.equal(probe.detail.page.tables[0].rows[0][1], 'Sangria');
+  assert.equal(Buffer.from(probe.pdf.base64, 'base64').toString(), '%PDF-1.4 teste', 'baixou o PDF do relatório');
   assert.ok(!seen.some((x) => /abrir|fechar/.test(x)), 'não abriu links que alteram o caixa');
   assert.ok(!JSON.stringify(r).includes('certa') && !/tok[a-z0-9]{4}/.test(JSON.stringify(r.stores)), 'sem senha nem código de segurança');
 });

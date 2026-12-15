@@ -196,7 +196,7 @@ const redactHtml = (html) => String(html)
 function createSession({ base = BASE, fetchImpl = fetch } = {}) {
   const jar = new Map();
   const cookieHeader = () => [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
-  async function request(path, { method = 'GET', form, referer } = {}) {
+  async function request(path, { method = 'GET', form, referer, binary = false } = {}) {
     let url = new URL(path, base).toString();
     let body = form ? new URLSearchParams(form).toString() : undefined;
     for (let hop = 0; hop < 6; hop += 1) {
@@ -227,6 +227,10 @@ function createSession({ base = BASE, fetchImpl = fetch } = {}) {
         url = new URL(res.headers.get('location'), url).toString();
         if (res.status !== 307 && res.status !== 308) { method = 'GET'; body = undefined; }
         continue;
+      }
+      if (binary) {
+        const buffer = Buffer.from(await res.arrayBuffer());
+        return { status: res.status, url, type: res.headers.get('content-type') || '', buffer, html: '' };
       }
       return { status: res.status, url, html: await res.text() };
     }
@@ -343,7 +347,7 @@ async function fetchDay({ date, empresa, usuario, senha, base, fetchImpl, keepPa
 // ligar a conferência do dinheiro, este diagnóstico só OLHA: acha os links de caixa do menu, abre as
 // páginas, preenche os campos de data do formulário com o dia pedido e guarda o que veio (tabelas,
 // listas de dados e formulários), sem senha nem códigos de segurança. Nada é alterado no CPlug.
-const CASH_PATHS = ['/sistema/relatorios/movimento-caixa', '/sistema/relatorios/caixa', '/sistema/caixa'];
+const CASH_PATHS = ['/sistema/relatorios/movimento-caixa'];
 const MAX_PAGE = 250000;
 const UNSAFE = /logout|sair|abrir|fechar|reabrir|estorn|cancel|delete|excluir|remover|destroy|create|store|update|edit|novo|nova|salvar|save|imprimir|print/i;
 
@@ -456,6 +460,19 @@ async function exploreCash({ date, empresa, usuario, senha, base, fetchImpl, wai
           probe.submitted = { action, method: form.method, fields: Object.fromEntries(Object.entries(body).map(([k, v]) => [k, /token/i.test(k) ? '***' : v])) };
           probe.result = pageSummary(r);
           keep(`loja-${c.id}${path.replace(/\//g, '-')}-resultado`, r.html);
+          // O CPlug entrega o relatório de caixa como PDF embutido na página (<embed src=".../pdf/...">):
+          // baixa o arquivo (só leitura) para ver o que ele traz.
+          const pdfSrc = [...r.html.matchAll(/<(?:embed|iframe|object)\b[^>]*(?:src|data)=["']([^"']+)["']/gi)].map((m) => decode(m[1]))
+            .map((u) => { try { return new URL(u, new URL(r.url)).pathname; } catch { return ''; } })
+            .find((u) => /^\/sistema\/relatorios\/[^?#]*\/pdf\//.test(u) && !UNSAFE.test(u));
+          if (pdfSrc) {
+            await wait(gap);
+            const f = await s.request(pdfSrc, { referer: action, binary: true });
+            const isPdf = f.buffer.subarray(0, 5).toString() === '%PDF-';
+            probe.pdf = { path: pdfSrc, status: f.status, type: f.type, bytes: f.buffer.length, is_pdf: isPdf,
+              base64: isPdf && f.buffer.length <= 3000000 ? f.buffer.toString('base64') : null,
+              preview: isPdf ? null : text(f.buffer.toString('utf8')).slice(0, 2000) };
+          }
           // Detalhe de uma sessão de caixa, se o resultado tiver link para ela (só abre, não altera).
           const detail = cashLinks(r.html).find((l) => /\d/.test(l.path) && l.path !== path);
           if (detail) {

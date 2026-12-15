@@ -1790,7 +1790,7 @@ function cashProbeResult(r) {
   return `<p class="small"><strong>Dia ${fmtDate(r.date, false)}</strong> · ${r.pages_count} página(s) lida(s).<br><span class="muted">Menu:</span><br>${menu}</p>
     ${r.stores.map((st) => `<p class="small" style="margin-bottom:2px"><strong>${esc(st.name)}</strong>${st.errors.length ? ` · <span class="text-danger">${esc(st.errors.join(' '))}</span>` : ''}</p>
       <table class="small"><thead><tr><th>Página</th><th>Resposta</th><th>Tabelas/listas</th><th>Linhas</th></tr></thead><tbody>
-      ${st.probes.map((p) => `<tr><td class="mono">${esc(p.path)}</td><td>${p.status === 200 ? 'abriu' : `não abriu (${p.status})`}${p.submitted ? ', relatório gerado' : ''}</td><td>${p.found}</td><td>${p.rows}</td></tr>`).join('')}
+      ${st.probes.map((p) => `<tr><td class="mono">${esc(p.path)}</td><td>${p.status === 200 ? 'abriu' : `não abriu (${p.status})`}${p.submitted ? ', relatório gerado' : ''}${p.pdf ? (p.pdf.is_pdf ? `, PDF baixado (${Math.round(p.pdf.bytes / 1024)} KB)` : ', PDF não veio') : ''}</td><td>${p.found}</td><td>${p.rows}</td></tr>`).join('')}
       </tbody></table>`).join('')}
     <p class="small muted">Baixe o diagnóstico e mande para o Claude: ele mostra o que o CPlug guarda de cada caixa.</p>`;
 }

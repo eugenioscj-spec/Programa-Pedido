@@ -992,7 +992,7 @@ function createApp(db, { testMode = false } = {}) {
         probes: st.probes.map((p) => ({ path: p.path, status: p.page.status, title: p.page.title,
           found: (p.result || p.page).tables.length + (p.result || p.page).data.length,
           rows: [...(p.result || p.page).tables.map((t) => t.rows_count), ...(p.result || p.page).data.map((d) => d.count)].reduce((a, b) => a + b, 0),
-          submitted: !!p.submitted })),
+          submitted: !!p.submitted, pdf: p.pdf ? { bytes: p.pdf.bytes, is_pdf: p.pdf.is_pdf } : null })),
       })),
     });
   });
