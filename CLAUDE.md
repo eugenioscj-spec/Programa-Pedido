@@ -157,8 +157,8 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     (às vezes folguista); tolerância de diferença R$ 1,00; hoje o próprio dono reconta e deposita (quer facilitar: propor).
     Fase 0 PRONTA: Integrações → CPlug → "Ler o caixa do CPlug" (`cplug.exploreCash`, POST /integracoes/cplug/caixa,
     download /integracoes/cplug/caixa/diagnostico): acha links de caixa no menu, abre só páginas de consulta (nada com
-    abrir/fechar/criar/alterar), envia só formulários de /relatorios/ com o dia, guarda tabelas/listas. Aguardando o JSON. Aguardando as decisões do dono
-    (fundo, limite, horários, tolerância, quem reconta/deposita, turnos, se usam caixa no PDV do CPlug).
+    abrir/fechar/criar/alterar), envia só formulários de /relatorios/ com o dia, guarda tabelas/listas. Aguardando o JSON. Ainda faltam do dono:
+    fundo de troco, limite para sangria, horários limite, envelopes/cofre, política de diferenças, quem recebe os alertas.
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e
     alertas, relatório automático de segunda-feira, cópia de segurança fora do Render, feriados no "dia útil".
