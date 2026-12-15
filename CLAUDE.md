@@ -159,7 +159,13 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     download /integracoes/cplug/caixa/diagnostico): acha links de caixa no menu, abre só páginas de consulta (nada com
     abrir/fechar/criar/alterar), envia só formulários de /relatorios/ com o dia, guarda tabelas/listas. 1º JSON (14/12): "Fechamento de Caixa" = POST /sistema/relatorios/movimento-caixa
     (dt_start, dt_end dd/mm/aaaa, id_user = operador ou vazio = empresa) e o resultado vem como PDF embutido em
-    /sistema/relatorios/movimento-caixa/pdf/AAAA-MM-DD/AAAA-MM-DD/<id_user ou 0>; o robô agora baixa o PDF. Aguardando o 2º JSON. Ainda faltam do dono:
+    /sistema/relatorios/movimento-caixa/pdf/AAAA-MM-DD/AAAA-MM-DD/<id_user ou 0>; o robô agora baixa o PDF. 2º JSON (14/12) LIDO: PDF "Movimento de Caixa" (TCPDF) por sessão = operador,
+    data, horário abertura–fechamento e linhas INFORMADO / REGISTRADO / DIFERENÇA / CANCELADO por DINHEIRO, DÉBITO, CRÉDITO,
+    VOUCHER, OUTROS (= Pix), TOTAL; no fim "TOTAL PERÍODO - N ABERTURA(S)". Cartão e Pix REGISTRADO = vendas do CPlug por forma
+    (bate centavo a centavo); DINHEIRO registrado = vendas em dinheiro + fundo de troco ± sangrias (o PDF não separa).
+    14/12: Loja 1 com 2 caixas ao mesmo tempo (Operador 1 12:27–20:04 sobra R$ 0,01; Operador 2 09:23–18:02 sobra R$ 8,71);
+    Loja 2 com 3 sessões (11:13–20:15 sobra R$ 2,03; uma aberta 13:12 sem fechamento; 20:22–20:35 só Pix R$ 40,49).
+    Próximo (aguarda OK): leitura diária do PDF (pdfjs) → tabela de sessões → alertas na Conferência. Ainda faltam do dono:
     fundo de troco, limite para sangria, horários limite, envelopes/cofre, política de diferenças, quem recebe os alertas.
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e
