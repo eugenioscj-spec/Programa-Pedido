@@ -62,6 +62,7 @@ test('caixa: lê o PDF do Movimento de Caixa (operador, horário, informado/regi
 
 function fakeCplug(pdf, seen) {
   const sessions = new Map();
+  let base = '';
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
@@ -81,12 +82,14 @@ function fakeCplug(pdf, seen) {
       if (req.url === '/sistema') return send(200, '<a href="/sistema/empresa/escolhida/1/back">MT TESTE CENTRO</a>');
       if (/escolhida\/1\/back/.test(req.url)) return send(302, '', { Location: '/sistema' });
       if (req.url === '/sistema/relatorios/movimento-caixa' && req.method === 'GET') {
-        return send(200, `<p>MT TESTE CENTRO - 11.222.333/0001-81</p><form method="POST" action="/sistema/relatorios/movimento-caixa"><input type="hidden" name="_token" value="${sess.token}">
+        return send(200, `<p>MT TESTE CENTRO - 11.222.333/0001-81</p><form><input name="name"><input type="email" name="email"><input name="phone"></form>
+          <form method="POST" action="${base}/sistema/relatorios/movimento-caixa"><input type="hidden" name="_token" value="${sess.token}">
           <input name="dt_start"><input name="dt_end"><select name="id_user"><option value="">MT TESTE</option><option value="8">Operador 1</option></select></form>`);
       }
       if (req.url === '/sistema/relatorios/movimento-caixa' && req.method === 'POST') {
         assert.equal(form._token, sess.token);
         assert.deepEqual([form.dt_start, form.dt_end, form.id_user], ['14/12/2026', '14/12/2026', '']);
+        assert.ok(!('email' in form), 'não usou o formulário de contato');
         if (!sess.waited) { sess.waited = true; return send(200, 'Aguarde 2 segundos para gerar esse relatório'); }
         return send(200, '<embed src="/sistema/relatorios/movimento-caixa/pdf/2026-12-14/2026-12-14/0" type="application/pdf">');
       }
@@ -94,6 +97,7 @@ function fakeCplug(pdf, seen) {
       return send(404, 'não achei');
     });
   });
+  server.on('listening', () => { base = `http://127.0.0.1:${server.address().port}`; });
   return server;
 }
 

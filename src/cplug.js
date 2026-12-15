@@ -593,9 +593,13 @@ async function fetchCash({ date, empresa, usuario, senha, base, fetchImpl, wait 
       if (page.status !== 200) throw new Error(`O relatório de caixa respondeu ${page.status}.`);
       const cnpj = text(page.html).match(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/);
       if (cnpj) store.cnpj = cnpj[0];
-      const form = forms(page.html).find((f) => !f.action || new URL(f.action, new URL(page.url)).pathname === path);
+      // O formulário do RELATÓRIO (ação = movimento-caixa, com datas). A página tem antes outro formulário sem ação
+      // (contato: nome/e-mail/telefone) que não pode ser usado.
+      const actionPath = (f) => { try { return f.action ? new URL(f.action, new URL(page.url)).pathname : ''; } catch { return ''; } };
+      const form = forms(page.html).find((f) => actionPath(f) === path && f.fields.some((x) => /^dt_|date|data/i.test(x.name)));
       let body = form ? fillDates(form, date, formToken(page.html)) : { _token: formToken(page.html) || '', dt_start: br(date), dt_end: br(date) };
       body.id_user = ''; // todos os operadores (a loja inteira)
+      if (!body._token || !body.dt_start) body = { ...body, _token: body._token || formToken(page.html) || '', dt_start: br(date), dt_end: br(date) };
       await wait(gap);
       let r = null;
       for (let attempt = 0; attempt < 5; attempt += 1) {
