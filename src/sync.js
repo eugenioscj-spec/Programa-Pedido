@@ -53,7 +53,7 @@ function rank(cplugName, products) {
   }).filter((x) => x.score > 0).sort((x, y) => y.score - x.score);
 }
 
-function createSync(db, { fetchDay = cplug.fetchDay, env = process.env, log = console.log } = {}) {
+function createSync(db, { fetchDay = cplug.fetchDay, fetchCash = fetchDay === cplug.fetchDay ? cplug.fetchCash : null, env = process.env, log = console.log } = {}) {
   let running = null;
 
   const upsertStore = db.prepare(`INSERT INTO int_stores (source, external_id, name, cnpj) VALUES ('cplug', ?, ?, ?)
@@ -105,6 +105,29 @@ function createSync(db, { fetchDay = cplug.fetchDay, env = process.env, log = co
     return stores;
   });
 
+  // Caixas do dia (relatório Movimento de Caixa): substitui o retrato daquele dia e loja.
+  const saveCash = db.transaction((result) => {
+    let stores = 0;
+    for (const s of result.stores) {
+      if (!s.cash) continue;
+      upsertStore.run(String(s.id ?? s.name), s.name, s.cnpj || null);
+      const id = storeId.get(String(s.id ?? s.name)).id;
+      db.prepare('DELETE FROM cplug_cash_sessions WHERE store_id = ? AND date = ?').run(id, result.date);
+      const ins = db.prepare(`INSERT INTO cplug_cash_sessions (store_id, date, seq, operator, opened_at, closed_at, cash_informed_cents,
+        cash_registered_cents, cash_diff_cents, total_diff_cents, rows_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+      for (const ss of s.cash.sessions) {
+        const r = ss.rows;
+        ins.run(id, result.date, ss.seq, ss.operator, ss.opened_at, ss.closed_at, r.informado ? r.informado.dinheiro : null,
+          r.registrado ? r.registrado.dinheiro : null, r.diferenca ? r.diferenca.dinheiro : null, r.diferenca ? r.diferenca.total : null, JSON.stringify(r));
+      }
+      db.prepare(`INSERT INTO cplug_cash_days (store_id, date, openings, period_json, problems, fetched_at) VALUES (?, ?, ?, ?, ?, datetime('now'))
+        ON CONFLICT(store_id, date) DO UPDATE SET openings = excluded.openings, period_json = excluded.period_json, problems = excluded.problems, fetched_at = excluded.fetched_at`)
+        .run(id, result.date, s.cash.sessions.length, s.cash.period ? JSON.stringify(s.cash.period) : null, s.cash.problems.length ? s.cash.problems.join(' | ') : null);
+      stores += 1;
+    }
+    return stores;
+  });
+
   const configured = () => !!(env.CPLUG_EMPRESA && env.CPLUG_USUARIO && env.CPLUG_SENHA);
 
   // Busca e grava as datas pedidas. Devolve o registro da busca.
@@ -120,6 +143,17 @@ function createSync(db, { fetchDay = cplug.fetchDay, env = process.env, log = co
         const result = await fetchDay({ date, empresa: env.CPLUG_EMPRESA, usuario: env.CPLUG_USUARIO, senha: env.CPLUG_SENHA, keepPages: false });
         for (const s of result.stores) for (const e of s.errors) problems.push(`${s.name} ${date}: ${e}`);
         stores = Math.max(stores, saveDay(result));
+        // Caixa: só de dias já encerrados (hoje o caixa ainda está aberto). Falha no caixa não derruba as vendas.
+        if (fetchCash && date < T.localDate()) {
+          try {
+            const cash = await fetchCash({ date, empresa: env.CPLUG_EMPRESA, usuario: env.CPLUG_USUARIO, senha: env.CPLUG_SENHA });
+            for (const s of cash.stores) for (const e of s.errors) problems.push(`Caixa ${s.name} ${date}: ${e}`);
+            for (const s of cash.stores) if (s.cash && s.cash.problems.length) problems.push(`Caixa ${s.name} ${date}: ${s.cash.problems[0]}`);
+            saveCash(cash);
+          } catch (e) {
+            problems.push(`Caixa ${date}: ${e.message}`);
+          }
+        }
       }
       const status = problems.length ? 'parcial' : 'ok';
       db.prepare("UPDATE sync_runs SET finished_at = datetime('now'), status = ?, message = ?, stores = ? WHERE id = ?")
@@ -172,7 +206,7 @@ function createSync(db, { fetchDay = cplug.fetchDay, env = process.env, log = co
     setTimeout(tick, 60 * 1000).unref?.();
   }
 
-  return { run, due, start, saveDay, configured, isRunning: () => running };
+  return { run, due, start, saveDay, saveCash, configured, isRunning: () => running };
 }
 
 module.exports = { createSync, rank, tokens, cplugKind };

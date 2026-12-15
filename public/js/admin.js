@@ -2447,12 +2447,37 @@ async function renderConciliation() {
     if (x.deposit.ok === null) return `<td class="small muted">${when}<br>sem extrato / parcial</td>`;
     return x.deposit.ok ? `<td class="small">✅ ${when}</td>` : `<td class="small" style="background:#fdecea"><strong class="qty-neg">❌ ${when}</strong></td>`;
   };
+  const cashCell = (x) => {
+    if (!x.caixa) return '<td class="num small muted">—</td>';
+    const n = x.caixa.sessions.length;
+    const tip = x.caixa.sessions.map((c) => `${c.operator || 'Caixa'} ${(c.opened_at || '').slice(0, 5)}–${c.closed_at ? c.closed_at.slice(0, 5) : 'aberto'}: informado ${money(c.informed)} · registrado ${money(c.registered)} · diferença ${money(c.diff)}`).join('\n');
+    if (!x.caixa.alerts.length) return `<td class="num small" title="${esc(tip)}">✅ ${n} caixa(s)${x.caixa.cash_diff ? `<div class="muted">dif. ${money(x.caixa.cash_diff)}</div>` : ''}</td>`;
+    return `<td class="small" style="background:#fdecea" title="${esc(tip)}"><strong class="qty-neg">⚠️ ${x.caixa.alerts.length} alerta(s)</strong>${x.caixa.alerts.map((a) => `<div>${esc(a.text)}</div>`).join('')}</td>`;
+  };
+  const sessionsTable = (s) => {
+    const rows = s.days.filter((x) => x.caixa && x.caixa.sessions.length).flatMap((x) => x.caixa.sessions.map((c) => ({ ...c, date: x.date, tol: x.caixa.tolerance })));
+    if (!rows.length) return '';
+    const bad = (c) => c.diff !== null && Math.abs(c.diff) > c.tol;
+    return `<details style="margin-top:8px"><summary class="small">Caixas do período (${rows.length} abertura(s)) e diferenças por operador</summary>
+      <div class="table-wrap"><table><thead><tr><th>Operador</th><th class="num">Caixas</th><th class="num">Dias</th><th class="num">Soma das diferenças</th><th class="num">Acima de R$ ${(rows[0].tol / 100).toFixed(2).replace('.', ',')}</th><th class="num">Não fechados</th></tr></thead><tbody>
+        ${s.caixa_ops.map((o) => `<tr><td>${esc(o.operator)}</td><td class="num">${o.sessions}</td><td class="num">${o.days}</td><td class="num">${money(o.diff)}${o.abs !== Math.abs(o.diff) ? `<div class="small muted">em módulo ${money(o.abs)}</div>` : ''}</td>
+          <td class="num">${o.over ? `<strong class="qty-neg">${o.over}</strong>` : '0'}</td><td class="num">${o.open ? `<strong class="qty-neg">${o.open}</strong>` : '0'}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>Dia</th><th>Operador</th><th>Horário</th><th class="num">Dinheiro informado</th><th class="num">Registrado</th><th class="num">Diferença</th><th class="num">Débito</th><th class="num">Crédito</th><th class="num">Pix/outros</th></tr></thead><tbody>
+        ${rows.map((c) => `<tr ${bad(c) || !c.closed_at ? 'style="background:#fdecea"' : ''}><td class="nowrap">${fmtDate(c.date, false)}</td><td>${esc(c.operator || '—')}</td>
+          <td class="nowrap small">${(c.opened_at || '').slice(0, 5)} – ${c.closed_at ? c.closed_at.slice(0, 5) : '<strong class="qty-neg">não fechado</strong>'}</td>
+          <td class="num">${money(c.informed)}</td><td class="num">${money(c.registered)}</td><td class="num">${bad(c) ? `<strong class="qty-neg">${money(c.diff)}</strong>` : money(c.diff)}</td>
+          ${['debito', 'credito', 'outros'].map((k) => `<td class="num small">${money((c.rows.registrado || {})[k] || 0)}${(c.rows.diferenca || {})[k] ? `<div class="qty-neg">dif. ${money(c.rows.diferenca[k])}</div>` : ''}</td>`).join('')}</tr>`).join('')}
+      </tbody></table></div>
+      <p class="small muted">Diferença = informado pelo funcionário − registrado pelo CPlug (positivo = sobra). O registrado do dinheiro inclui o fundo de troco e as sangrias.</p></details>`;
+  };
   const lastRun = rt.runs[0];
   app.innerHTML = `
     <div class="section-head"><h1>Conferência das lojas</h1><span class="spacer"></span>
       <input type="date" id="cf-from" value="${CF.from}" style="max-width:170px"> <input type="date" id="cf-to" value="${CF.to}" style="max-width:170px"></div>
     <p class="small muted">Valor exato, dia a dia: <strong>cartão</strong> = CPlug × maquininhas (Rede + Getnet, bruto); <strong>Pix</strong> = CPlug × "PIX QR CODE RECEBIDO" no Itaú da loja;
-      <strong>depósito</strong> = líquido do débito e do crédito antecipado da Rede × "RECEBIMENTO REDE" no Itaú no dia útil seguinte. ✅ bateu · ❌ diferença (CPlug − outro) · — sem dados de um dos lados.</p>
+      <strong>depósito</strong> = líquido do débito e do crédito antecipado da Rede × "RECEBIMENTO REDE" no Itaú no dia útil seguinte;
+      <strong>caixa</strong> = fechamento de cada caixa no CPlug (dinheiro contado × registrado; alerta acima de R$ 1,00, caixa não fechado ou diferença em cartão/Pix). ✅ bateu · ❌ diferença (CPlug − outro) · — sem dados de um dos lados.</p>
     <div class="card small">
       <strong>Vendas da Rede:</strong> ${rt.configured ? `rotina ${rt.auto ? 'ligada' : 'desligada'} (busca os 3 últimos dias a partir das 6h, de 8 em 8 horas).` : 'configure a Rede em produção (REDE_PVS) para a rotina rodar.'}
       ${lastRun ? ` Última busca: ${fmtDate(lastRun.started_at)} (${esc(lastRun.status)})${lastRun.message ? ` — ${esc(lastRun.message)}` : ''}.` : ''}
@@ -2467,14 +2492,15 @@ async function renderConciliation() {
         <h2 style="margin-top:0">${esc(s.name)} <span class="small muted">${s.summary.checks ? `${s.summary.ok} de ${s.summary.checks} conferências batem${s.summary.diff ? ` · <strong class="qty-neg">${s.summary.diff} com diferença</strong>` : ''}` : 'sem dados para conferir'}</span></h2>
         <p class="small muted" style="margin-top:0">CPlug: ${s.has_cplug ? 'ligado' : '<strong>não ligado</strong> (Integrações → lojas)'} · Rede: ${s.pvs.length ? `PV ${s.pvs.map(esc).join(', ')}` : '<strong>sem PV</strong>'} · Getnet: ${s.ecs && s.ecs.length ? `EC ${s.ecs.map(esc).join(', ')}` : '—'} ·
           Itaú: ${s.bank_account ? esc(s.bank_account) : `<strong>sem extrato</strong>${s.bank_account_hint ? ` (conta …${esc(s.bank_account_hint)}: importe o OFX em Financeiro → Bancos)` : ''}`}</p>
-        <div class="table-wrap"><table><thead><tr><th>Dia</th><th class="num">Crédito</th><th class="num">Débito</th><th class="num">Pix</th><th>Depósito Rede</th><th class="num">Taxas (maquininhas)</th><th class="num">Dinheiro (CPlug)</th></tr></thead><tbody>
-          ${s.days.filter((x) => x.cplug || x.rede || x.getnet || x.itau).map((x) => `<tr>
+        <div class="table-wrap"><table><thead><tr><th>Dia</th><th class="num">Crédito</th><th class="num">Débito</th><th class="num">Pix</th><th>Depósito Rede</th><th class="num">Taxas (maquininhas)</th><th class="num">Dinheiro (CPlug)</th><th>Caixa (fechamento)</th></tr></thead><tbody>
+          ${s.days.filter((x) => x.cplug || x.rede || x.getnet || x.itau || x.caixa).map((x) => `<tr>
             <td class="nowrap">${fmtDate(x.date, false)}</td>
             ${cell(x.check.credito, 'CPlug', 'maquininhas')}${cell(x.check.debito, 'CPlug', 'maquininhas')}${cell(x.check.pix, 'CPlug', 'Itaú')}
             ${depCell(x)}
             <td class="num small">${x.cards ? `${money(x.cards.fees)}${x.cards.cancelled_count ? `<div class="muted">${x.cards.cancelled_count} cancelada(s)</div>` : ''}` : '—'}</td>
-            <td class="num small">${x.cplug ? money(x.cplug.dinheiro) : '—'}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Sem dados no período.</td></tr>'}
+            <td class="num small">${x.cplug ? money(x.cplug.dinheiro) : '—'}</td>${cashCell(x)}</tr>`).join('') || '<tr><td colspan="8" class="muted">Sem dados no período.</td></tr>'}
         </tbody></table></div>
+        ${sessionsTable(s)}
         ${s.deposits.length ? `<details style="margin-top:8px"><summary class="small">Depósitos da Rede no Itaú (${s.deposits.length})</summary><div class="table-wrap"><table>
           <thead><tr><th>Dia do depósito</th><th>Vendas de</th><th class="num">Previsto</th><th class="num">Recebido</th><th class="num">Diferença</th><th>Linhas do extrato</th></tr></thead><tbody>
           ${s.deposits.map((x) => `<tr ${x.ok === false ? 'style="background:#fdecea"' : ''}><td class="nowrap">${fmtDate(x.date, false)}</td><td class="small">${x.sale_days.map((y) => fmtDate(y, false)).join(', ')}${x.partial ? '<div class="muted">inclui dias antes do período</div>' : ''}</td>

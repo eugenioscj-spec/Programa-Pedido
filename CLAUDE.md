@@ -8,7 +8,7 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
 - Render (plano pago, com disco `/data`, `DB_PATH=/data/oggi.db`). Publica sozinho a cada push na branch
   **`claude/oggi-sorvetes-b2b-ordering-lbo3ri`** (é nela que se trabalha; não há PR).
 - Node 22, Express 5, better-sqlite3, front-end em JS puro (`public/`). Testes: `npm test` (node:test) — rodar antes de enviar.
-- Migrações versionadas em `src/migrations.js` (cópia de segurança automática antes de migrar). Hoje: versão 20.
+- Migrações versionadas em `src/migrations.js` (cópia de segurança automática antes de migrar). Hoje: versão 21.
 - Datas sempre por `src/time.js`. Kardex imutável (correção = estorno). Dinheiro em centavos.
 - Variáveis no Render (o usuário cadastra; nunca pedir no chat): `CPLUG_EMPRESA/USUARIO/SENHA`,
   `REDE_CLIENT_ID/SECRET`, `REDE_USUARIO/SENHA` (produção), `ITAU_CLIENT_ID/SECRET`, `ITAU_CONTAS`
@@ -165,7 +165,12 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     (bate centavo a centavo); DINHEIRO registrado = vendas em dinheiro + fundo de troco ± sangrias (o PDF não separa).
     14/12: Loja 1 com 2 caixas ao mesmo tempo (Operador 1 12:27–20:04 sobra R$ 0,01; Operador 2 09:23–18:02 sobra R$ 8,71);
     Loja 2 com 3 sessões (11:13–20:15 sobra R$ 2,03; uma aberta 13:12 sem fechamento; 20:22–20:35 só Pix R$ 40,49).
-    Próximo (aguarda OK): leitura diária do PDF (pdfjs) → tabela de sessões → alertas na Conferência. Ainda faltam do dono:
+    15/12: o funcionário fecha às cegas (não vê o esperado); as 2 lojas têm 2 caixas (Loja 2 quase sempre usa 1); sessão curta
+    depois do fechamento = venda avulsa (normal). Fase 1 PRONTA (só leitura): `cplug.fetchCash` (POST movimento-caixa com id_user
+    vazio → PDF) + `parseCashPdf` (pacote unpdf; confere soma das aberturas × TOTAL PERÍODO) → migração 21 cplug_cash_days/
+    cplug_cash_sessions; roda junto da busca do CPlug só para dias já encerrados (fechamento das 3h e "Buscar" de um dia passado);
+    Conferência: coluna "Caixa (fechamento)" com alertas (dinheiro acima de R$ 1,00 = setting caixa_tolerancia_cents; caixa não
+    fechado; diferença em cartão/Pix/voucher; problema na leitura) e quadro por operador. Dois caixas ao mesmo tempo NÃO é alerta. Ainda faltam do dono:
     fundo de troco, limite para sangria, horários limite, envelopes/cofre, política de diferenças, quem recebe os alertas.
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e

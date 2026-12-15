@@ -493,4 +493,134 @@ async function exploreCash({ date, empresa, usuario, senha, base, fetchImpl, wai
   return { date, fetched_at: new Date().toISOString(), menu, paths, stores, pages };
 }
 
-module.exports = { exploreCash, cashLinks, forms, fetchDay, parseProducts, parsePayments, dataArrays, parseCompanies, tables, cents, qty, formToken, redactHtml, CplugError };
+// ---------- Caixa do CPlug: leitura diária do relatório "Movimento de Caixa" (só leitura) ----------
+// O relatório vem em PDF (TCPDF). Por operador ("CAIXA Operador 1 (LOJA)"), cada abertura de caixa tem
+// "DATA dd/mm/aaaa HORÁRIO hh:mm:ss' às 'hh:mm:ss" (sem o fim = caixa não fechado) e as linhas
+// INFORMADO / REGISTRADO / DIFERENÇA / CANCELADO por DINHEIRO, DÉBITO, CRÉDITO, VOUCHER, OUTROS (= Pix), TOTAL.
+// No fim: "TOTAL PERÍODO - N ABERTURA(S) DE CAIXA" com os totais, que usamos para conferir a leitura.
+const CASH_COLS = ['dinheiro', 'debito', 'credito', 'voucher', 'outros', 'total'];
+const CASH_ROWS = { INFORMADO: 'informado', REGISTRADO: 'registrado', DIFERENCA: 'diferenca', CANCELADO: 'cancelado' };
+const unaccent = (x) => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '');
+
+// Texto do PDF em linhas (itens com a mesma altura na página), cada linha como lista de pedaços.
+async function pdfLines(buffer) {
+  const { getDocumentProxy } = await import('unpdf');
+  const pdf = await getDocumentProxy(new Uint8Array(buffer));
+  const lines = [];
+  for (let i = 1; i <= pdf.numPages; i += 1) {
+    const tc = await (await pdf.getPage(i)).getTextContent();
+    const rows = [];
+    for (const it of tc.items) {
+      if (!it.str || !it.str.trim()) continue;
+      const y = it.transform[5];
+      let row = rows.find((r) => Math.abs(r.y - y) <= 2);
+      if (!row) { row = { y, items: [] }; rows.push(row); }
+      row.items.push([it.transform[4], it.str.trim()]);
+    }
+    rows.sort((a, b) => b.y - a.y);
+    for (const r of rows) lines.push(r.items.sort((a, b) => a[0] - b[0]).map((x) => x[1]));
+  }
+  return lines;
+}
+
+const hhmm = (t) => (t ? (t.length === 5 ? `${t}:00` : t) : null);
+function parseCashPdf(lines) {
+  const out = { sessions: [], period: null, openings: null, problems: [] };
+  let operator = null;
+  let cur = null;
+  let section = 'session';
+  for (const cells of lines) {
+    const line = cells.join(' ').replace(/\s+/g, ' ').trim();
+    const up = unaccent(line).toUpperCase();
+    if (/^CAIXA\s+\S/.test(up)) { operator = line.replace(/^CAIXA\s+/i, '').replace(/\s*\([^)]*\)\s*$/, '').trim(); section = 'session'; cur = null; continue; }
+    if (/^DATA\s+\d{2}\/\d{2}\/\d{4}/.test(up)) {
+      const m = up.match(/^DATA\s+(\d{2})\/(\d{2})\/(\d{4})\s+HORARIO\s+'?(\d{2}:\d{2}(?::\d{2})?)'?(?:\s+AS\s+'?(\d{2}:\d{2}(?::\d{2})?))?/);
+      if (!m) { out.problems.push(`Linha de abertura que não entendi: "${line}"`); cur = null; continue; }
+      cur = { seq: out.sessions.length + 1, operator, date: `${m[3]}-${m[2]}-${m[1]}`, opened_at: hhmm(m[4]), closed_at: hhmm(m[5] || null), rows: {} };
+      out.sessions.push(cur);
+      section = 'session';
+      continue;
+    }
+    if (/^TOTAL DIFERENCA/.test(up)) { section = 'operador'; cur = null; continue; }
+    if (/^TOTAL PERIODO/.test(up)) {
+      section = 'periodo'; cur = null;
+      out.period = {};
+      const n = up.match(/(\d+)\s+ABERTURA/);
+      out.openings = n ? Number(n[1]) : null;
+      continue;
+    }
+    const rm = up.match(/^(INFORMADO|REGISTRADO|DIFERENCA|CANCELADO)\s+(.+)$/);
+    if (!rm) continue;
+    const values = rm[2].split(/\s+/).map(cents);
+    if (values.length !== CASH_COLS.length || values.some((v) => v === null)) { out.problems.push(`Linha de valores que não entendi: "${line}"`); continue; }
+    const row = Object.fromEntries(CASH_COLS.map((c, i) => [c, values[i]]));
+    if (section === 'periodo' && out.period) out.period[CASH_ROWS[rm[1]]] = row;
+    else if (section === 'session' && cur) cur.rows[CASH_ROWS[rm[1]]] = row;
+  }
+  // Conferência da própria leitura: cada abertura completa, soma das aberturas = total do período.
+  for (const ss of out.sessions) {
+    for (const k of Object.values(CASH_ROWS)) if (!ss.rows[k]) out.problems.push(`Abertura ${ss.operator || ''} ${ss.opened_at || ''}: faltou a linha ${k}.`);
+  }
+  if (out.openings !== null && out.openings !== out.sessions.length) out.problems.push(`O PDF diz ${out.openings} abertura(s) e eu li ${out.sessions.length}.`);
+  if (out.sessions.length && !out.period) out.problems.push('Não achei o TOTAL PERÍODO no PDF.');
+  if (out.period) {
+    for (const k of Object.values(CASH_ROWS)) {
+      if (!out.period[k]) continue;
+      for (const c of CASH_COLS) {
+        const sum = out.sessions.reduce((a, ss) => a + ((ss.rows[k] || {})[c] || 0), 0);
+        if (sum !== out.period[k][c]) out.problems.push(`Soma das aberturas (${k} ${c}) não bate com o total do período.`);
+      }
+    }
+  }
+  return out;
+}
+
+// Lê o "Movimento de Caixa" de um dia em todas as lojas (todos os operadores). Só consulta: abre o
+// formulário do relatório, envia o dia e baixa o PDF. Nunca abre, fecha nem altera caixa.
+async function fetchCash({ date, empresa, usuario, senha, base, fetchImpl, wait = sleep, gap = 3500, parse = pdfLines } = {}) {
+  if (!empresa || !usuario || !senha) throw new CplugError('Faltam as variáveis CPLUG_EMPRESA, CPLUG_USUARIO e CPLUG_SENHA no servidor.');
+  const s = createSession({ base, fetchImpl });
+  const home = await signIn(s, { empresa, usuario, senha, keep: () => {}, pages: [] });
+  let companies = parseCompanies(home.html);
+  if (!companies.length) companies = [{ id: null, name: 'Empresa atual' }];
+  const path = CASH_PATHS[0];
+  const stores = [];
+  for (const c of companies) {
+    const store = { id: c.id, name: c.name, cash: null, errors: [] };
+    try {
+      if (c.id !== null) await s.request(`/sistema/empresa/escolhida/${c.id}/back`, { referer: '/sistema' });
+      const page = await s.request(path, { referer: '/sistema' });
+      if (page.status !== 200) throw new Error(`O relatório de caixa respondeu ${page.status}.`);
+      const cnpj = text(page.html).match(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/);
+      if (cnpj) store.cnpj = cnpj[0];
+      const form = forms(page.html).find((f) => !f.action || new URL(f.action, new URL(page.url)).pathname === path);
+      let body = form ? fillDates(form, date, formToken(page.html)) : { _token: formToken(page.html) || '', dt_start: br(date), dt_end: br(date) };
+      body.id_user = ''; // todos os operadores (a loja inteira)
+      await wait(gap);
+      let r = null;
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        r = await s.request(path, { method: 'POST', form: body, referer: path });
+        const m = r.html.match(WAIT_RE);
+        if (!m) break;
+        await wait((Number(m[1]) + 1) * 1000);
+        body = { ...body, _token: formToken(r.html) || body._token };
+      }
+      const pdfPath = [...r.html.matchAll(/<(?:embed|iframe|object)\b[^>]*(?:src|data)=["']([^"']+)["']/gi)].map((m) => decode(m[1]))
+        .map((u) => { try { return new URL(u, new URL(r.url)).pathname; } catch { return ''; } })
+        .find((u) => u.startsWith(`${path}/pdf/`) && !UNSAFE.test(u));
+      if (!pdfPath) throw new Error(WAIT_RE.test(r.html) ? 'O CPlug pediu para aguardar e não gerou o relatório de caixa.' : 'O CPlug não devolveu o PDF do relatório de caixa.');
+      await wait(gap);
+      const f = await s.request(pdfPath, { referer: path, binary: true });
+      if (f.buffer.subarray(0, 5).toString() !== '%PDF-') throw new Error('O arquivo do relatório de caixa não é um PDF.');
+      store.cash = parseCashPdf(await parse(f.buffer));
+      for (const ss of store.cash.sessions) if (ss.date !== date) store.cash.problems.push(`Abertura de outro dia no PDF (${ss.date}).`);
+      await wait(gap);
+    } catch (e) {
+      store.errors.push(e.message);
+    }
+    stores.push(store);
+  }
+  return { date, fetched_at: new Date().toISOString(), stores };
+}
+
+module.exports = { fetchCash, parseCashPdf, pdfLines, CASH_COLS, exploreCash, cashLinks, forms, fetchDay, parseProducts, parsePayments, dataArrays, parseCompanies, tables, cents, qty, formToken, redactHtml, CplugError };

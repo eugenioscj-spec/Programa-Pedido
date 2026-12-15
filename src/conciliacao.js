@@ -8,6 +8,8 @@
 //   Depósito: no dia útil seguinte cai no Itaú o líquido do débito e do crédito ANTECIPADO
 //             (linhas "RECEBIMENTO REDE <BANDEIRA> DB|AT<PV>"); crédito sem antecipação (CD) cai em ~30 dias.
 // Dia útil = segunda a sexta (feriados ainda não contam).
+// Caixa (15/12/2026): relatório "Movimento de Caixa" do CPlug (cplug_cash_*): diferença do dinheiro por abertura de caixa
+// (tolerância R$ 1,00, setting caixa_tolerancia_cents), caixa não fechado e diferença em cartão/Pix. Só compara.
 
 const T = require('./time');
 const { nextBusinessDay } = require('./receivables');
@@ -45,6 +47,12 @@ function createConciliacao(db) {
       return { location_id: l.id, name: l.name, cplug_store_id: cplug ? cplug.id : null, pvs, ecs, bank_account: bankAcc || null, bank_account_hint: acc ? acc.label : (contas[l.name] || null) };
     });
   }
+
+  // Diferença de caixa aceita sem alerta (decisão do dono, 15/12/2026: R$ 1,00).
+  const tolerance = () => {
+    const v = Number(db.prepare("SELECT value FROM settings WHERE key = 'caixa_tolerancia_cents'").get()?.value);
+    return Number.isFinite(v) && v >= 0 ? v : 100;
+  };
 
   // Itaú: o extrato cobre o dia? (algum OFX/busca com período que inclui a data)
   const covered = (accId, date) => !!db.prepare('SELECT 1 FROM bank_imports WHERE bank_account_id = ? AND period_start <= ? AND period_end >= ?').get(accId, date, date);
@@ -89,12 +97,32 @@ function createConciliacao(db) {
       const txs = db.prepare('SELECT description, amount_cents FROM bank_transactions WHERE bank_account_id = ? AND posted_date = ?').all(store.bank_account.id, date);
       out.itau = { pix: txs.filter((t) => PIX_LINE.test(t.description) && t.amount_cents > 0).reduce((a, t) => a + t.amount_cents, 0) };
     }
+    // Caixas do CPlug (Movimento de Caixa): diferença do dinheiro acima da tolerância, caixa não fechado,
+    // diferença em cartão/Pix/voucher e problema na leitura do PDF. Dois caixas ao mesmo tempo é normal (cada loja tem 2).
+    const cashDay = store.cplug_store_id ? db.prepare('SELECT * FROM cplug_cash_days WHERE store_id = ? AND date = ?').get(store.cplug_store_id, date) : null;
+    if (cashDay) {
+      const tol = tolerance();
+      const sessions = db.prepare('SELECT * FROM cplug_cash_sessions WHERE store_id = ? AND date = ? ORDER BY opened_at, seq').all(store.cplug_store_id, date)
+        .map((x) => ({ seq: x.seq, operator: x.operator, opened_at: x.opened_at, closed_at: x.closed_at, informed: x.cash_informed_cents,
+          registered: x.cash_registered_cents, diff: x.cash_diff_cents, rows: JSON.parse(x.rows_json) }));
+      const alerts = [];
+      for (const x of sessions) {
+        const who = `${x.operator || 'Caixa'} (${(x.opened_at || '').slice(0, 5)})`;
+        if (!x.closed_at) alerts.push({ type: 'aberto', operator: x.operator, text: `${who}: caixa aberto e não fechado.` });
+        if (x.diff !== null && Math.abs(x.diff) > tol) alerts.push({ type: 'dinheiro', operator: x.operator, diff: x.diff, text: `${who}: ${x.diff > 0 ? 'sobra' : 'falta'} de dinheiro de ${(Math.abs(x.diff) / 100).toFixed(2).replace('.', ',')}.` });
+        const d = x.rows.diferenca || {};
+        for (const c of ['debito', 'credito', 'voucher', 'outros']) if (d[c]) alerts.push({ type: 'outras', operator: x.operator, diff: d[c], text: `${who}: diferença em ${c === 'outros' ? 'Pix/outros' : c} de ${(d[c] / 100).toFixed(2).replace('.', ',')}.` });
+      }
+      if (cashDay.problems) alerts.push({ type: 'leitura', text: `Leitura do relatório de caixa: ${cashDay.problems}` });
+      out.caixa = { sessions, alerts, tolerance: tol, cash_diff: sessions.reduce((a, x) => a + (x.diff || 0), 0) };
+    }
     // Comparações (valor exato)
     const cmp = (a, b) => (a === undefined || b === undefined ? null : { a, b, diff: a - b, ok: a === b });
     out.check = {
       credito: out.cplug && out.cards ? cmp(out.cplug.credito, out.cards.credito) : null,
       debito: out.cplug && out.cards ? cmp(out.cplug.debito, out.cards.debito) : null,
       pix: out.cplug && out.itau ? cmp(out.cplug.pix, out.itau.pix) : null,
+      caixa: out.caixa ? { diff: out.caixa.cash_diff, ok: out.caixa.alerts.length === 0, alerts: out.caixa.alerts.length } : null,
     };
     out.deposit_date = out.rede ? nextBusinessDay(date) : null;
     return out;
@@ -137,7 +165,22 @@ function createConciliacao(db) {
       const depByDate = Object.fromEntries(deps.map((x) => [x.date, x]));
       for (const d of days) if (d.deposit_date && depByDate[d.deposit_date]) d.deposit = { date: d.deposit_date, ok: depByDate[d.deposit_date].ok };
       const all = days.flatMap((d) => Object.values(d.check).filter(Boolean)).concat(deps.filter((x) => x.ok !== null).map((x) => ({ ok: x.ok })));
+      // Caixa por operador no período: quantos caixas, soma das diferenças do dinheiro, quantas acima da tolerância.
+      const ops = new Map();
+      for (const d of days) {
+        if (!d.caixa) continue;
+        for (const x of d.caixa.sessions) {
+          const k = x.operator || '—';
+          const o = ops.get(k) || { operator: k, sessions: 0, diff: 0, abs: 0, over: 0, open: 0, days: new Set() };
+          o.sessions += 1; o.diff += x.diff || 0; o.abs += Math.abs(x.diff || 0); o.days.add(d.date);
+          if (x.diff !== null && Math.abs(x.diff) > d.caixa.tolerance) o.over += 1;
+          if (!x.closed_at) o.open += 1;
+          ops.set(k, o);
+        }
+      }
+      const caixa_ops = [...ops.values()].map((o) => ({ ...o, days: o.days.size })).sort((a, b) => b.abs - a.abs);
       return {
+        caixa_ops,
         location_id: s.location_id, name: s.name, pvs: s.pvs, ecs: s.ecs, bank_account: s.bank_account ? s.bank_account.name : null, bank_account_hint: s.bank_account_hint,
         has_cplug: !!s.cplug_store_id, days, deposits: deps,
         summary: { checks: all.length, ok: all.filter((c) => c.ok).length, diff: all.filter((c) => !c.ok).length },

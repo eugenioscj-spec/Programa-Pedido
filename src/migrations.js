@@ -1086,6 +1086,39 @@ const MIGRATIONS = [
       ins.run('17260954', 'GELARE HUB MT02', '63532954000246', loja(2));
     },
   },
+  {
+    version: 21,
+    name: 'CPlug: caixas do dia (relatório Movimento de Caixa, só leitura)',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS cplug_cash_days (
+          store_id   INTEGER NOT NULL REFERENCES int_stores(id),
+          date       TEXT NOT NULL,
+          openings   INTEGER NOT NULL DEFAULT 0,
+          period_json TEXT,
+          problems   TEXT,
+          fetched_at TEXT NOT NULL DEFAULT (datetime('now')),
+          PRIMARY KEY (store_id, date)
+        );
+        CREATE TABLE IF NOT EXISTS cplug_cash_sessions (
+          id INTEGER PRIMARY KEY,
+          store_id INTEGER NOT NULL REFERENCES int_stores(id),
+          date TEXT NOT NULL,
+          seq INTEGER NOT NULL,
+          operator TEXT,
+          opened_at TEXT,
+          closed_at TEXT,
+          cash_informed_cents INTEGER,
+          cash_registered_cents INTEGER,
+          cash_diff_cents INTEGER,
+          total_diff_cents INTEGER,
+          rows_json TEXT NOT NULL,
+          UNIQUE (store_id, date, seq)
+        );
+        CREATE INDEX IF NOT EXISTS idx_cplug_cash_sessions_date ON cplug_cash_sessions(date, store_id);
+      `);
+    },
+  },
 ];
 
 const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
