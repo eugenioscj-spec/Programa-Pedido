@@ -170,7 +170,9 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     vazio → PDF) + `parseCashPdf` (pacote unpdf; confere soma das aberturas × TOTAL PERÍODO) → migração 21 cplug_cash_days/
     cplug_cash_sessions; roda junto da busca do CPlug só para dias já encerrados (fechamento das 3h e "Buscar" de um dia passado);
     Conferência: coluna "Caixa (fechamento)" com alertas (dinheiro acima de R$ 1,00 = setting caixa_tolerancia_cents; caixa não
-    fechado; diferença em cartão/Pix/voucher; problema na leitura) e quadro por operador. Dois caixas ao mesmo tempo NÃO é alerta. Ainda faltam do dono:
+    fechado; diferença em cartão/Pix/voucher; problema na leitura) e quadro por operador. Dois caixas ao mesmo tempo NÃO é alerta. 13/12 (PDFs reais) lido sem
+    problema: Loja 1 3 aberturas, diferença 0 (sem venda em dinheiro no CPlug, mas R$ 518,30 de dinheiro registrado = fundos
+    237,50 + 280,80, não fixos); Loja 2 3 aberturas, falta R$ 0,87 (Operador 2 fechou 15:06:28 e reabriu 15:06:40). Ainda faltam do dono:
     fundo de troco, limite para sangria, horários limite, envelopes/cofre, política de diferenças, quem recebe os alertas.
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e
