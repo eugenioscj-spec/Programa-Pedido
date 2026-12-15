@@ -974,6 +974,34 @@ function createApp(db, { testMode = false } = {}) {
     res.type('application/json').send(JSON.stringify(cplugLast, null, 1));
   });
 
+  // Diagnóstico do caixa do CPlug (só leitura): abre os relatórios de caixa de cada loja num dia e
+  // guarda o que veio, para definir a conferência do dinheiro. Nada é alterado no CPlug.
+  let cplugCash = null;
+  admin.post('/integracoes/cplug/caixa', async (req, res) => {
+    const date = T.isDate(String(req.body?.date || '')) ? String(req.body.date) : T.addDays(T.localDate(), -1);
+    try {
+      cplugCash = await cplug.exploreCash({ date, ...cplugEnv() });
+    } catch (e) {
+      cplugCash = { date, fetched_at: new Date().toISOString(), error: e.message, stores: [], pages: e.pages || [] };
+    }
+    const { pages, ...result } = cplugCash;
+    res.json({
+      date: result.date, error: result.error || null, menu: result.menu || [], pages_count: (pages || []).length,
+      stores: (result.stores || []).map((st) => ({
+        name: st.name, errors: st.errors,
+        probes: st.probes.map((p) => ({ path: p.path, status: p.page.status, title: p.page.title,
+          found: (p.result || p.page).tables.length + (p.result || p.page).data.length,
+          rows: [...(p.result || p.page).tables.map((t) => t.rows_count), ...(p.result || p.page).data.map((d) => d.count)].reduce((a, b) => a + b, 0),
+          submitted: !!p.submitted })),
+      })),
+    });
+  });
+  admin.get('/integracoes/cplug/caixa/diagnostico', (req, res) => {
+    if (!cplugCash) throw new BusinessError('Rode o diagnóstico do caixa antes.');
+    res.attachment(`diagnostico-cplug-caixa-${cplugCash.date}.json`);
+    res.type('application/json').send(JSON.stringify(cplugCash, null, 1));
+  });
+
   // ---------- admin: automação do CPlug (rotina, lojas, de-para) ----------
   admin.get('/integracoes/cplug/automacao', (req, res) => {
     res.json({

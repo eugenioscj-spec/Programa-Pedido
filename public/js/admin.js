@@ -1740,6 +1740,14 @@ async function renderIntegrations() {
         <div class="field"><label>&nbsp;</label><a class="btn btn-secondary ${r ? '' : 'hidden'}" href="/api/admin/integracoes/cplug/diagnostico">Baixar diagnóstico</a></div>
       </div>
       <p class="small muted" style="margin:0">O diagnóstico traz as páginas que o sistema leu, sem senha, usuário nem códigos de segurança. Se algo não aparecer certo, mande o arquivo para o Claude.</p>
+      <h3 style="margin-bottom:4px">Caixa do CPlug (diagnóstico)</h3>
+      <p class="small muted">Abre, só para consulta, os relatórios de caixa de cada loja (abertura, sangrias, fechamento) no dia escolhido acima
+        e mostra o que o CPlug guarda. Nada é alterado no CPlug. Escolha um dia em que as lojas abriram e fecharam o caixa.</p>
+      <div class="row">
+        <div class="field"><label>&nbsp;</label><button class="btn-secondary" id="btn-int-cash" ${ok ? '' : 'disabled'}>Ler o caixa do CPlug</button></div>
+        <div class="field"><label>&nbsp;</label><a class="btn btn-secondary ${INT.cash ? '' : 'hidden'}" href="/api/admin/integracoes/cplug/caixa/diagnostico">Baixar diagnóstico do caixa</a></div>
+      </div>
+      <div id="int-cash">${INT.cash ? cashProbeResult(INT.cash) : ''}</div>
     </div>
     <div id="int-result">${r ? integrationResult(r) : ''}</div>
     <div class="card" id="rede-card"><div class="empty">Carregando…</div></div>
@@ -1752,6 +1760,17 @@ async function renderIntegrations() {
   renderGetnetCard();
   renderAutoCard();
   $('#int-date').addEventListener('change', (e) => { INT.date = e.target.value; });
+  const cashBtn = $('#btn-int-cash');
+  cashBtn.addEventListener('click', () => guard(async () => {
+    cashBtn.disabled = true;
+    cashBtn.textContent = 'Lendo o caixa no CPlug… (pode levar 1 a 2 minutos)';
+    try {
+      INT.cash = await api('/api/admin/integracoes/cplug/caixa', { method: 'POST', body: { date: INT.date } });
+    } finally {
+      cashBtn.disabled = false;
+    }
+    renderIntegrations();
+  }));
   const btn = $('#btn-int-test');
   btn.addEventListener('click', () => guard(async () => {
     btn.disabled = true;
@@ -1763,6 +1782,17 @@ async function renderIntegrations() {
     }
     renderIntegrations();
   }));
+}
+
+function cashProbeResult(r) {
+  if (r.error) return `<div class="alert alert-warn small">${esc(r.error)}</div>`;
+  const menu = r.menu.length ? r.menu.map((l) => `${esc(l.label || l.path)} <span class="mono muted">${esc(l.path)}</span>`).join('<br>') : 'nenhum link de caixa achado no menu';
+  return `<p class="small"><strong>Dia ${fmtDate(r.date, false)}</strong> · ${r.pages_count} página(s) lida(s).<br><span class="muted">Menu:</span><br>${menu}</p>
+    ${r.stores.map((st) => `<p class="small" style="margin-bottom:2px"><strong>${esc(st.name)}</strong>${st.errors.length ? ` · <span class="text-danger">${esc(st.errors.join(' '))}</span>` : ''}</p>
+      <table class="small"><thead><tr><th>Página</th><th>Resposta</th><th>Tabelas/listas</th><th>Linhas</th></tr></thead><tbody>
+      ${st.probes.map((p) => `<tr><td class="mono">${esc(p.path)}</td><td>${p.status === 200 ? 'abriu' : `não abriu (${p.status})`}${p.submitted ? ', relatório gerado' : ''}</td><td>${p.found}</td><td>${p.rows}</td></tr>`).join('')}
+      </tbody></table>`).join('')}
+    <p class="small muted">Baixe o diagnóstico e mande para o Claude: ele mostra o que o CPlug guarda de cada caixa.</p>`;
 }
 
 // Itaú: extrato e saldo pela API oficial (certificado + credencial). Grava em Financeiro → Bancos.

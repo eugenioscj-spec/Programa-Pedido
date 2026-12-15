@@ -152,7 +152,12 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     HDSXsK8JugVfj2L6451bKq). Contagem cega por cédula no celular (usuário de loja), fundo fixo, sangria em envelope numerado
     com foto, 3 conferências (fechamento × CPlug dinheiro − sangrias; envelopes × cofre; depósito × extrato do banco),
     alertas por exceção. Fase 0: robô lê /sistema/relatorios/movimento-caixa ("Fechamento de Caixa") do CPlug (só leitura).
-    Manual/API do CPlug (manual.cplug.com.br, cplug.redocly.app) bloqueados neste ambiente. Aguardando as decisões do dono
+    Manual/API do CPlug (manual.cplug.com.br, cplug.redocly.app) bloqueados neste ambiente.
+    15/12/2026 (respostas do dono): a equipe JÁ abre/fecha o caixa no PDV do CPlug; em geral um funcionário por caixa por dia
+    (às vezes folguista); tolerância de diferença R$ 1,00; hoje o próprio dono reconta e deposita (quer facilitar: propor).
+    Fase 0 PRONTA: Integrações → CPlug → "Ler o caixa do CPlug" (`cplug.exploreCash`, POST /integracoes/cplug/caixa,
+    download /integracoes/cplug/caixa/diagnostico): acha links de caixa no menu, abre só páginas de consulta (nada com
+    abrir/fechar/criar/alterar), envia só formulários de /relatorios/ com o dia, guarda tabelas/listas. Aguardando o JSON. Aguardando as decisões do dono
     (fundo, limite, horários, tolerância, quem reconta/deposita, turnos, se usam caixa no PDV do CPlug).
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e

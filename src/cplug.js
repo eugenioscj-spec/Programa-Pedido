@@ -266,19 +266,13 @@ async function reportRequest(s, form, { wait = sleep } = {}) {
   return last;
 }
 
-// Busca as vendas de um dia (YYYY-MM-DD) em todas as lojas da conta.
-async function fetchDay({ date, empresa, usuario, senha, base, fetchImpl, keepPages = true, wait = sleep, gap = 3500 } = {}) {
-  if (!empresa || !usuario || !senha) throw new CplugError('Faltam as variáveis CPLUG_EMPRESA, CPLUG_USUARIO e CPLUG_SENHA no servidor.');
-  const s = createSession({ base, fetchImpl });
-  const pages = [];
-  const keep = (name, html) => { if (keepPages) pages.push({ name, html: redactHtml(html) }); };
-
+// Login com o mesmo formulário do navegador (código da empresa, usuário e senha). Se o CPlug exigir
+// verificação "não sou um robô", ele recusa e a busca para: não tentamos resolver nem contornar.
+async function signIn(s, { empresa, usuario, senha, keep, pages }) {
   const login = await s.request('/login');
   keep('login', login.html);
   const token = formToken(login.html);
   if (!token) throw Object.assign(new CplugError('Não achei o formulário de login do CPlug.'), { pages });
-  // Envia o mesmo formulário que o navegador envia (código da empresa, usuário e senha). Se o CPlug
-  // exigir verificação "não sou um robô", ele recusa e a busca para: não tentamos resolver nem contornar.
   const home = await s.request('/login', { method: 'POST', form: { _token: token, login_code: empresa, username: usuario, password: senha }, referer: '/login' });
   if (/\/login\b/.test(new URL(home.url).pathname) || /name=["']password["']/i.test(home.html)) {
     keep('login-recusado', home.html);
@@ -290,6 +284,17 @@ async function fetchDay({ date, empresa, usuario, senha, base, fetchImpl, keepPa
       : 'O CPlug recusou o login. Confira o código da empresa, o usuário e a senha nas variáveis do Render.'), { pages });
   }
   keep('inicio', home.html);
+  return home;
+}
+
+// Busca as vendas de um dia (YYYY-MM-DD) em todas as lojas da conta.
+async function fetchDay({ date, empresa, usuario, senha, base, fetchImpl, keepPages = true, wait = sleep, gap = 3500 } = {}) {
+  if (!empresa || !usuario || !senha) throw new CplugError('Faltam as variáveis CPLUG_EMPRESA, CPLUG_USUARIO e CPLUG_SENHA no servidor.');
+  const s = createSession({ base, fetchImpl });
+  const pages = [];
+  const keep = (name, html) => { if (keepPages) pages.push({ name, html: redactHtml(html) }); };
+
+  const home = await signIn(s, { empresa, usuario, senha, keep, pages });
 
   let companies = parseCompanies(home.html);
   if (!companies.length) {
@@ -333,4 +338,142 @@ async function fetchDay({ date, empresa, usuario, senha, base, fetchImpl, keepPa
   return { date, fetched_at: new Date().toISOString(), stores, pages };
 }
 
-module.exports = { fetchDay, parseProducts, parsePayments, dataArrays, parseCompanies, tables, cents, qty, formToken, redactHtml, CplugError };
+// ---------- diagnóstico do caixa (só leitura) ----------
+// O CPlug tem relatórios de caixa (abertura, sangria, suprimento, fechamento por operador). Antes de
+// ligar a conferência do dinheiro, este diagnóstico só OLHA: acha os links de caixa do menu, abre as
+// páginas, preenche os campos de data do formulário com o dia pedido e guarda o que veio (tabelas,
+// listas de dados e formulários), sem senha nem códigos de segurança. Nada é alterado no CPlug.
+const CASH_PATHS = ['/sistema/relatorios/movimento-caixa', '/sistema/relatorios/caixa', '/sistema/caixa'];
+const MAX_PAGE = 250000;
+const UNSAFE = /logout|sair|abrir|fechar|reabrir|estorn|cancel|delete|excluir|remover|destroy|create|store|update|edit|novo|nova|salvar|save|imprimir|print/i;
+
+function cashLinks(html) {
+  const out = new Map();
+  for (const m of String(html).matchAll(/<a\b[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+    const label = text(m[2]);
+    let path;
+    try { path = new URL(decode(m[1]), 'https://x').pathname; } catch { continue; }
+    // Só páginas de consulta: nada que abra, feche, crie, altere ou apague.
+    if (!/^\/sistema\//.test(path) || UNSAFE.test(path)) continue;
+    if (/caixa|sangria|suprimento|fechamento/i.test(norm(label)) || /caixa|sangria|suprimento|fechamento/i.test(path)) {
+      if (!out.has(path)) out.set(path, label);
+    }
+  }
+  return [...out].map(([path, label]) => ({ path, label }));
+}
+
+function forms(html) {
+  const out = [];
+  for (const m of String(html).matchAll(/<form\b([^>]*)>([\s\S]*?)<\/form>/gi)) {
+    const attr = (a, n) => (a.match(new RegExp(`\\b${n}=["']([^"']*)["']`, 'i')) || [])[1] || '';
+    const fields = [];
+    for (const i of m[2].matchAll(/<input\b([^>]*)>/gi)) {
+      const name = attr(i[1], 'name');
+      if (!name) continue;
+      const type = (attr(i[1], 'type') || 'text').toLowerCase();
+      const secret = /token|password|senha/i.test(name) || type === 'password';
+      fields.push({ name, type, value: secret ? (attr(i[1], 'value') ? '***' : '') : decode(attr(i[1], 'value')) });
+    }
+    for (const sel of m[2].matchAll(/<select\b([^>]*)>([\s\S]*?)<\/select>/gi)) {
+      const name = attr(sel[1], 'name');
+      if (!name) continue;
+      const options = [...sel[2].matchAll(/<option\b([^>]*)>([\s\S]*?)<\/option>/gi)]
+        .map((o) => ({ value: decode(attr(o[1], 'value')), label: text(o[2]), selected: /\bselected\b/i.test(o[1]) }));
+      fields.push({ name, type: 'select', value: (options.find((o) => o.selected) || options[0] || {}).value || '', options: options.slice(0, 30) });
+    }
+    out.push({ action: attr(m[1], 'action'), method: (attr(m[1], 'method') || 'GET').toUpperCase(), fields });
+  }
+  return out;
+}
+
+// O que a página mostrou, resumido para leitura humana.
+function pageSummary(res) {
+  const all = dataArrays(res.html);
+  return {
+    status: res.status,
+    url: new URL(res.url).pathname,
+    title: text((res.html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || ''),
+    headings: [...res.html.matchAll(/<h[1-5]\b[^>]*>([\s\S]*?)<\/h[1-5]>/gi)].map((h) => text(h[1])).filter(Boolean).slice(0, 15),
+    wait: (res.html.match(WAIT_RE) || [])[0] || null,
+    tables: tables(res.html).slice(0, 6).map((t) => ({ head: t.head, rows_count: t.rows.length, rows: t.rows.slice(0, 15) })),
+    data: all.slice(0, 6).map((arr) => ({ keys: Object.keys(arr[0]), count: arr.length, items: arr.slice(0, 15) })),
+    forms: forms(res.html).filter((f) => f.fields.some((x) => !/token/i.test(x.name))).slice(0, 4),
+    links: cashLinks(res.html).slice(0, 20),
+  };
+}
+
+// Formulário com o dia pedido: campos de data recebem dd/mm/aaaa (ou aaaa-mm-dd, se o campo for type=date).
+function fillDates(form, date, token) {
+  const out = {};
+  for (const f of form.fields) {
+    if (f.type === 'submit' || f.type === 'button') continue;
+    if (/token/i.test(f.name)) { out[f.name] = token || ''; continue; }
+    const isDate = f.type === 'date' || /(^|_|-)(dt|date|data)(_|-|$)|(^|_)(dt|date|data)_?(start|end|ini|inicio|fim|de|ate)|^(start|end|inicio|fim)_?(dt|date|data)?$/i.test(f.name);
+    out[f.name] = isDate ? (f.type === 'date' ? date : br(date)) : (f.value === '***' ? '' : f.value);
+  }
+  return out;
+}
+
+async function exploreCash({ date, empresa, usuario, senha, base, fetchImpl, wait = sleep, gap = 3500 } = {}) {
+  if (!empresa || !usuario || !senha) throw new CplugError('Faltam as variáveis CPLUG_EMPRESA, CPLUG_USUARIO e CPLUG_SENHA no servidor.');
+  const s = createSession({ base, fetchImpl });
+  const pages = [];
+  const keep = (name, html) => { if (pages.length < 40) pages.push({ name, html: redactHtml(html).slice(0, MAX_PAGE) }); };
+  const home = await signIn(s, { empresa, usuario, senha, keep, pages });
+  let companies = parseCompanies(home.html);
+  const menu = cashLinks(home.html);
+  const paths = [...new Set([...menu.map((l) => l.path), ...CASH_PATHS])].slice(0, 6);
+  if (!companies.length) companies = [{ id: null, name: 'Empresa atual' }];
+
+  const stores = [];
+  for (const c of companies) {
+    const store = { id: c.id, name: c.name, probes: [], errors: [] };
+    try {
+      if (c.id !== null) await s.request(`/sistema/empresa/escolhida/${c.id}/back`, { referer: '/sistema' });
+      for (const path of paths) {
+        const page = await s.request(path, { referer: '/sistema' });
+        const probe = { path, page: pageSummary(page) };
+        keep(`loja-${c.id}${path.replace(/\//g, '-')}`, page.html);
+        // Relatório que pede período: envia o formulário com o dia, como o navegador faria.
+        // Só formulários de RELATÓRIO (endereço com /relatorios/), nunca os de abrir/fechar caixa.
+        const actionOf = (f) => (f.action ? new URL(f.action, new URL(page.url)).pathname : new URL(page.url).pathname);
+        const form = page.status === 200 && forms(page.html).find((f) => /\/relatorios\//.test(actionOf(f)) && !UNSAFE.test(actionOf(f))
+          && f.fields.some((x) => /(dt|date|data)/i.test(x.name) || x.type === 'date'));
+        if (form) {
+          await wait(gap);
+          const action = actionOf(form);
+          let body = fillDates(form, date, formToken(page.html));
+          let r = null;
+          for (let attempt = 0; attempt < 4; attempt += 1) {
+            r = form.method === 'POST'
+              ? await s.request(action, { method: 'POST', form: body, referer: path })
+              : await s.request(`${action}?${new URLSearchParams(body)}`, { referer: path });
+            const m = r.html.match(WAIT_RE);
+            if (!m) break;
+            await wait((Number(m[1]) + 1) * 1000);
+            body = { ...body, ...(formToken(r.html) && body._token !== undefined ? { _token: formToken(r.html) } : {}) };
+          }
+          probe.submitted = { action, method: form.method, fields: Object.fromEntries(Object.entries(body).map(([k, v]) => [k, /token/i.test(k) ? '***' : v])) };
+          probe.result = pageSummary(r);
+          keep(`loja-${c.id}${path.replace(/\//g, '-')}-resultado`, r.html);
+          // Detalhe de uma sessão de caixa, se o resultado tiver link para ela (só abre, não altera).
+          const detail = cashLinks(r.html).find((l) => /\d/.test(l.path) && l.path !== path);
+          if (detail) {
+            await wait(gap);
+            const d = await s.request(detail.path, { referer: action });
+            probe.detail = { path: detail.path, page: pageSummary(d) };
+            keep(`loja-${c.id}-detalhe`, d.html);
+          }
+        }
+        store.probes.push(probe);
+        await wait(gap);
+      }
+    } catch (e) {
+      store.errors.push(e.message);
+    }
+    stores.push(store);
+  }
+  return { date, fetched_at: new Date().toISOString(), menu, paths, stores, pages };
+}
+
+module.exports = { exploreCash, cashLinks, forms, fetchDay, parseProducts, parsePayments, dataArrays, parseCompanies, tables, cents, qty, formToken, redactHtml, CplugError };

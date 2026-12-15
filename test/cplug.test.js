@@ -148,3 +148,53 @@ test('página real do CPlug (diagnóstico de 13/11): formas de pagamento pelo va
   assert.equal(r.total_cents, 55921, 'igual ao total dos produtos da loja nesse dia');
   assert.equal(r.returns_cents, 0);
 });
+
+test('diagnóstico do caixa: acha o relatório no menu, gera com o dia e não abre links de alterar caixa', async (t) => {
+  const seen = [];
+  const sessions = new Map();
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      seen.push(`${req.method} ${req.url}`);
+      const sid = (req.headers.cookie || '').match(/laravel_session=(\w+)/)?.[1];
+      const sess = sid && sessions.get(sid);
+      const form = Object.fromEntries(new URLSearchParams(body));
+      const send = (status, html, headers = {}) => { res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', ...headers }); res.end(html); };
+      if (req.url === '/login' && req.method === 'GET') {
+        const id = Math.random().toString(36).slice(2);
+        sessions.set(id, { token: `tok${id}`, logged: false });
+        return send(200, `<form method="POST"><input type="hidden" name="_token" value="tok${id}"><input type="password" name="password"></form>`, { 'Set-Cookie': `laravel_session=${id}; path=/` });
+      }
+      if (req.url === '/login') { sess.logged = form.password === 'certa'; return send(302, '', { Location: '/sistema' }); }
+      if (!sess?.logged) return send(302, '', { Location: '/login' });
+      if (req.url === '/sistema') {
+        return send(200, `<a href="/sistema/empresa/escolhida/2/back">MT SINOP BURITIS</a>
+          <a href="/sistema/relatorios/fechamento-caixa">Fechamento de Caixa</a><a href="/sistema/caixa/abrir">Abrir caixa</a>`);
+      }
+      if (/escolhida\/2\/back/.test(req.url)) return send(302, '', { Location: '/sistema' });
+      if (req.url === '/sistema/relatorios/fechamento-caixa' && req.method === 'GET') {
+        return send(200, `<h4>Fechamento de Caixa</h4><form method="POST" action="/sistema/relatorios/fechamento-caixa"><input type="hidden" name="_token" value="${sess.token}">
+          <input name="dt_start"><input name="dt_end"><select name="user"><option value="">Todos</option><option value="7">ANA</option></select></form>`);
+      }
+      if (req.url === '/sistema/relatorios/fechamento-caixa' && req.method === 'POST') {
+        assert.equal(form._token, sess.token);
+        assert.equal(form.dt_start, '14/12/2026');
+        return send(200, `<script>var t = $('.t').DataTable({ "data": [{"operador":"ANA","abertura":"R$ 200,00","sangrias":"R$ 300,00","fechamento":"R$ 812,50"}] });</script>
+          <a href="/sistema/relatorios/fechamento-caixa/55">Ver caixa</a><a href="/sistema/caixa/55/fechar">Fechar</a>`);
+      }
+      if (req.url === '/sistema/relatorios/fechamento-caixa/55') return send(200, '<table><tr><th>Hora</th><th>Tipo</th><th>Valor</th></tr><tr><td>15:02</td><td>Sangria</td><td>R$ 300,00</td></tr></table>');
+      return send(404, 'não achei');
+    });
+  });
+  await new Promise((r) => server.listen(0, r));
+  t.after(() => server.close());
+  const { exploreCash } = require('../src/cplug');
+  const r = await exploreCash({ date: '2026-12-14', empresa: '1', usuario: 'robo', senha: 'certa', base: `http://127.0.0.1:${server.address().port}`, wait: async () => {} });
+  assert.deepEqual(r.menu.map((l) => l.path), ['/sistema/relatorios/fechamento-caixa']);
+  const probe = r.stores[0].probes.find((p) => p.path === '/sistema/relatorios/fechamento-caixa');
+  assert.equal(probe.result.data[0].items[0].fechamento, 'R$ 812,50');
+  assert.equal(probe.detail.page.tables[0].rows[0][1], 'Sangria');
+  assert.ok(!seen.some((x) => /abrir|fechar/.test(x)), 'não abriu links que alteram o caixa');
+  assert.ok(!JSON.stringify(r).includes('certa') && !/tok[a-z0-9]{4}/.test(JSON.stringify(r.stores)), 'sem senha nem código de segurança');
+});
