@@ -187,6 +187,10 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     SEPARADO do financeiro (não mexe nas contas "Cofre"/"Caixa" de bank_accounts nem na tela antiga "Enviar ao cofre"; pagamento
     do cofre ainda precisa ser lançado no financeiro). Perguntar ao dono: aposentar o "Enviar ao cofre" antigo? Folguista: ligar
     o usuário dele a um caixa (hoje só pelo banco: cash_places.operator).
+    16/12 (pedido do dono: visual simples e direto): a tela virou DEMONSTRATIVO do dia (linhas = saldo inicial, + reforço,
+    + vendas em dinheiro, − sangrias, = esperado, contado, diferença, − recolhido, cofre: entradas/saídas, = saldo final;
+    colunas = Caixa 1, Caixa 2, Cofre; ◀ ▶ entre os dias) + Histórico de 1 linha por dia (vendas em dinheiro = CPlug, fato)
+    + botão "+ Lançar movimento" (janela). Venda calculada negativa aparece como "não confere" (saldo/reforço/sangria errado).
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e
     alertas, relatório automático de segunda-feira, cópia de segurança fora do Render, feriados no "dia útil".

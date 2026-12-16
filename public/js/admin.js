@@ -2524,8 +2524,9 @@ async function renderConciliation() {
   }));
 }
 
-// Caixa e cofre de cada loja: saldo de Caixa 1, Caixa 2 e Cofre, histórico dia a dia e lançamento de movimentos.
-const CV = { loc: '', from: null, to: null };
+// Caixa e cofre de cada loja. Leitura em forma de demonstrativo (de cima para baixo, como uma conta):
+// por dia, uma coluna para cada caixa e uma para o cofre; abaixo, o histórico de 1 linha por dia.
+const CV = { loc: '', from: null, to: null, day: null };
 async function renderCashVault() {
   const q = new URLSearchParams();
   if (CV.loc) q.set('location_id', CV.loc);
@@ -2533,97 +2534,149 @@ async function renderCashVault() {
   if (CV.to) q.set('to', CV.to);
   const d = await api(`/api/admin/caixa-cofre?${q}`);
   CV.loc = String(d.location.id); CV.from = d.from; CV.to = d.to;
-  const m = (c) => (c === null || c === undefined ? '—' : money(c));
-  const neg = (c, txt) => (c < 0 ? `<strong class="qty-neg">${txt}</strong>` : txt);
-  const caixas = d.places.filter((p) => p.kind === 'caixa');
-  const cofre = d.places.find((p) => p.kind === 'cofre');
-  const typeOpts = d.types.map((t) => `<option value="${t.key}" data-place="${t.place}">${esc(t.label)}</option>`).join('');
+  const shown = d.days.filter((x) => x.moves.length || x.alerts.length || x.caixas.some((c) => c.esperado !== null));
+  if (!CV.day || !d.days.some((x) => x.date === CV.day)) CV.day = (shown[0] || d.days[0] || {}).date || null;
+  const day = d.days.find((x) => x.date === CV.day);
+  const brl = (c) => (c === null || c === undefined ? '—' : money(c));
+  const red = (c) => (c < 0 ? 'qty-neg' : '');
   const lojaSel = d.lojas.length > 1
     ? `<select id="cv-loc" style="max-width:200px">${d.lojas.map((l) => `<option value="${l.id}" ${String(l.id) === CV.loc ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select>`
     : `<strong>${esc(d.location.name)}</strong>`;
-  const dayRows = (x) => {
-    const span = x.caixas.length + 1 + (x.alerts.length ? 1 : 0);
-    const rows = x.caixas.map((c, i) => `<tr>
-      ${i === 0 ? `<td class="nowrap" rowspan="${span}" style="border-top:2px solid #ddd"><strong>${fmtDate(x.date, false)}</strong>${x.cash_sales !== null ? `<div class="small muted">vendas em dinheiro no CPlug: ${money(x.cash_sales)}</div>` : ''}</td>` : ''}
-      <td class="nowrap">${esc(c.name)}</td><td class="num">${m(c.inicial)}</td><td class="num">${c.reforcos ? money(c.reforcos) : '—'}</td><td class="num">${m(c.vendas)}</td>
-      <td class="num">${c.sangrias ? money(c.sangrias) : '—'}</td><td class="num">${m(c.esperado)}</td><td class="num">${m(c.contado)}</td>
-      <td class="num">${c.diferenca === null ? '—' : Math.abs(c.diferenca) > 100 ? `<strong class="qty-neg">${money(c.diferenca)}</strong>` : money(c.diferenca)}</td>
-      <td class="num">${c.recolhido ? money(c.recolhido) : '—'}</td><td class="num"><strong>${neg(c.final, money(c.final))}</strong></td></tr>`).join('');
+
+  // Demonstrativo do dia: linhas = etapas da conta; colunas = Caixa 1, Caixa 2, Cofre.
+  const statement = (x) => {
+    const cs = x.caixas;
     const cf = x.cofre;
-    const cofreRow = `<tr style="background:#f6f3fa"><td><strong>${esc(cf.name)}</strong></td>
-      <td class="num">${money(cf.inicial)}${cf.ajuste ? `<div class="small qty-neg">contagem ${money(cf.ajuste)}</div>` : ''}</td>
-      <td colspan="3" class="small">entrou: sangrias ${money(cf.sangrias)} + recolhido ${money(cf.recolhido)}${cf.entradas ? ` + outras ${money(cf.entradas)}` : ''}</td>
-      <td colspan="4" class="small">saiu: reforços ${money(cf.reforcos)}${cf.depositos ? ` · depósitos ${money(cf.depositos)}` : ''}${cf.pagamentos ? ` · pagamentos ${money(cf.pagamentos)}` : ''}${cf.retiradas ? ` · outras ${money(cf.retiradas)}` : ''}</td>
-      <td class="num"><strong>${neg(cf.final, money(cf.final))}</strong></td></tr>`;
-    const al = x.alerts.length ? `<tr><td colspan="10" class="small" style="background:#fdecea">${x.alerts.map((a) => `⚠️ ${esc(a)}`).join('<br>')}</td></tr>` : '';
-    return rows + cofreRow + al;
+    const col = (vals) => vals.map((v) => `<td class="num">${v}</td>`).join('');
+    const line = (label, vals, { strong = false, sign = '', muted = false, top = false } = {}) => `<tr ${top ? 'style="border-top:2px solid #444"' : ''}>
+      <td class="${muted ? 'small muted' : ''}">${sign ? `<span style="display:inline-block;width:14px">${sign}</span>` : '<span style="display:inline-block;width:14px"></span>'}${strong ? `<strong>${label}</strong>` : label}</td>${col(vals.map((v) => (strong ? `<strong>${v}</strong>` : v)))}</tr>`;
+    const dash = (v) => (v ? brl(v) : '<span class="muted">0,00</span>');
+    const diffCell = (c) => {
+      if (c.diferenca === null) return '<span class="muted">sem fechamento no CPlug</span>';
+      if (c.diferenca === 0) return '✅ bateu';
+      const ok = Math.abs(c.diferenca) <= 100;
+      return `<span class="${ok ? '' : 'qty-neg'}"><strong>${c.diferenca > 0 ? 'sobra' : 'falta'} ${brl(Math.abs(c.diferenca))}</strong></span>`;
+    };
+    const cofreIn = cf.entradas;
+    const cofreOut = cf.depositos + cf.pagamentos + cf.retiradas;
+    return `<div class="table-wrap"><table class="statement">
+      <thead><tr><th></th>${cs.map((c) => `<th class="num">${esc(c.name)}<div class="small muted">${esc(c.operator || '')}</div></th>`).join('')}<th class="num">Cofre</th></tr></thead>
+      <tbody>
+        ${line('Saldo inicial', [...cs.map((c) => brl(c.inicial)), brl(cf.inicial)], { strong: true })}
+        ${line('Reforço (cofre → caixa)', [...cs.map((c) => dash(c.reforcos)), cf.reforcos ? `<span class="qty-neg">−${brl(cf.reforcos)}</span>` : dash(0)], { sign: '+' })}
+        ${line('Vendas em dinheiro', [...cs.map((c) => (c.vendas === null ? '<span class="muted">—</span>' : c.vendas < 0 ? '<span class="qty-neg" title="O saldo inicial, os reforços ou as sangrias lançados não conferem com o CPlug">não confere</span>' : dash(c.vendas))), ''], { sign: '+' })}
+        ${line('Sangrias (caixa → cofre)', [...cs.map((c) => dash(c.sangrias)), cf.sangrias ? `+${brl(cf.sangrias)}` : dash(0)], { sign: '−' })}
+        ${line('Esperado no fechamento', [...cs.map((c) => brl(c.esperado ?? (c.inicial + c.reforcos - c.sangrias))), ''], { strong: true, sign: '=', top: true })}
+        ${line('Contado pelo funcionário', [...cs.map((c) => brl(c.contado)), ''])}
+        ${line('Diferença', [...cs.map(diffCell), ''], { muted: true })}
+        ${line('Recolhido ao cofre no fechamento', [...cs.map((c) => dash(c.recolhido)), cf.recolhido ? `+${brl(cf.recolhido)}` : dash(0)], { sign: '−' })}
+        ${line('Outras entradas no cofre', [...cs.map(() => ''), dash(cofreIn)], { sign: '+' })}
+        ${line('Depósitos e pagamentos', [...cs.map(() => ''), cofreOut ? `<span class="qty-neg">−${brl(cofreOut)}</span>` : dash(0)], { sign: '−' })}
+        ${line('Saldo final', [...cs.map((c) => `<span class="${red(c.final)}">${brl(c.final)}</span>`), `<span class="${red(cf.final)}">${brl(cf.final)}</span>`], { strong: true, sign: '=', top: true })}
+      </tbody></table></div>
+      ${x.cash_sales !== null && x.cash_sales !== undefined ? `<p class="small" style="margin:6px 0 0">Vendas em dinheiro da loja no CPlug: <strong>${money(x.cash_sales)}</strong>
+        ${x.cash_sales_calc !== undefined && cs.some((c) => c.vendas !== null) ? (x.cash_sales_calc === x.cash_sales ? ' · ✅ confere com a soma dos caixas' : ` · <span class="qty-neg">soma dos caixas ${money(x.cash_sales_calc)}</span>`) : ''}</p>` : ''}
+      ${cf.ajuste ? `<p class="small qty-neg" style="margin:4px 0 0">Contagem do cofre: ${cf.ajuste > 0 ? 'sobrou' : 'faltou'} ${money(Math.abs(cf.ajuste))} em relação ao sistema.</p>` : ''}`;
   };
+
+  const status = (x) => {
+    if (x.alerts.length) return `<span class="qty-neg">⚠️ ${x.alerts.length}</span>`;
+    if (x.caixas.some((c) => c.esperado !== null)) return '✅';
+    return '<span class="muted">—</span>';
+  };
+  const dayDiff = (x) => x.caixas.reduce((a, c) => a + (c.diferenca || 0), 0);
+  const daySales = (x) => (x.cash_sales !== null && x.cash_sales !== undefined ? x.cash_sales : null); // o que o CPlug registrou (fato)
+  const idx = shown.findIndex((x) => x.date === CV.day);
+
   app.innerHTML = `
     <div class="section-head"><h1>Caixa e cofre</h1><span class="spacer"></span>${lojaSel}
-      <input type="date" id="cv-from" value="${d.from}" style="max-width:170px"> <input type="date" id="cv-to" value="${d.to}" style="max-width:170px"></div>
-    <p class="small muted">O caixa abre com o saldo que ficou (fundo/reforço) e fecha com <strong>saldo inicial + reforços + vendas em dinheiro − sangrias</strong>.
-      O esperado e o contado no fechamento vêm do CPlug (Operador 1 = Caixa 1, Operador 2 = Caixa 2). O cofre recebe as sangrias e o recolhido no fechamento;
-      dele saem o reforço dos caixas, os depósitos e os pagamentos em dinheiro. Só controle: nada é lançado no financeiro.</p>
+      <button class="btn-ok" id="cv-new">+ Lançar movimento</button></div>
     <div class="grid grid-3" style="margin-bottom:14px">
-      ${[...caixas, cofre].map((p) => `<div class="card stat"><div class="label">${esc(p.name)}${p.operator ? ` <span class="muted">(${esc(p.operator)})</span>` : ''}</div>
-        <div class="value">${p.balance === null ? '—' : neg(p.balance, money(p.balance))}</div><div class="small muted">saldo atual</div></div>`).join('')}
+      ${d.places.map((p) => `<div class="card stat"><div class="label">${esc(p.name)}</div>
+        <div class="value ${red(p.balance)}">${p.balance === null ? '—' : money(p.balance)}</div><div class="small muted">saldo agora</div></div>`).join('')}
     </div>
-    ${!d.started ? '<div class="alert alert-warn">Para começar, lance o <strong>saldo inicial</strong> de cada caixa e do cofre (o dinheiro contado agora), no quadro abaixo.</div>' : ''}
-    <div class="card">
-      <h2 style="margin-top:0">Lançar movimento</h2>
-      <form id="cv-form"><div class="form-grid">
-        <div class="field"><label>Tipo *</label><select name="type" id="cv-type">${typeOpts}</select></div>
-        <div class="field" id="cv-place-field"><label>Onde *</label><select name="place_id" id="cv-place">${d.places.map((p) => `<option value="${p.id}" data-kind="${p.kind}">${esc(p.name)}</option>`).join('')}</select></div>
-        <div class="field"><label>Valor (R$) *</label><input name="amount" inputmode="decimal" required></div>
-        <div class="field"><label>Data</label><input type="date" name="date" value="${todayLocal()}" max="${todayLocal()}"></div>
+    ${!d.started ? `<div class="alert alert-warn">Para começar: conte o dinheiro do Caixa 1, do Caixa 2 e do cofre e lance cada um como <strong>Saldo inicial</strong> (botão "+ Lançar movimento").</div>` : ''}
+    ${day ? `<div class="card">
+      <div class="row" style="align-items:center;gap:8px;margin-bottom:8px">
+        <button class="btn-secondary btn-sm" id="cv-prev" ${idx < 0 || idx >= shown.length - 1 ? 'disabled' : ''}>◀</button>
+        <h2 style="margin:0">${fmtDate(day.date, false)}</h2>
+        <button class="btn-secondary btn-sm" id="cv-next" ${idx <= 0 ? 'disabled' : ''}>▶</button>
       </div>
-      <div class="field"><label>Observação</label><input name="note" placeholder="Ex.: envelope nº 12 · depósito Santander · gelo"></div>
-      <button type="submit" class="btn-ok">Registrar</button></form>
-    </div>
+      ${statement(day)}
+      ${day.alerts.length ? `<div class="alert alert-warn small" style="margin-top:10px">${day.alerts.map((a) => `⚠️ ${esc(a)}`).join('<br>')}</div>` : ''}
+      ${day.moves.length ? `<details style="margin-top:10px"><summary class="small">Movimentos lançados neste dia (${day.moves.length})</summary>
+        <table class="small"><tbody>${d.moves.filter((m) => m.date === day.date).map((m) => `<tr ${m.deleted_at ? 'style="opacity:.5;text-decoration:line-through"' : ''}>
+          <td>${esc(m.label)}</td><td>${esc(m.place || '')}</td><td class="num">${money(m.amount_cents)}</td><td>${esc(m.note || '')}</td><td class="muted">${esc(m.created_by || '')}</td>
+          <td>${d.can_delete && !m.deleted_at ? `<button class="btn-secondary btn-sm" data-del="${m.id}">Apagar</button>` : ''}</td></tr>`).join('')}</tbody></table></details>` : ''}
+    </div>` : ''}
     <div class="card">
-      <h2 style="margin-top:0">Acompanhamento dia a dia</h2>
-      ${!d.days.length ? '<p class="muted">Sem movimentos neste período.</p>' : `<div class="table-wrap"><table>
-        <thead><tr><th>Dia</th><th></th><th class="num">Saldo inicial</th><th class="num">Reforço</th><th class="num">Vendas em dinheiro</th><th class="num">Sangrias</th>
-          <th class="num">Esperado (CPlug)</th><th class="num">Contado</th><th class="num">Diferença</th><th class="num">Recolhido ao cofre</th><th class="num">Saldo final</th></tr></thead>
-        <tbody>${d.days.filter((x) => x.moves.length || x.alerts.length || x.caixas.some((c) => c.esperado !== null) || x.date === d.to).map(dayRows).join('')}</tbody></table></div>
-        <p class="small muted">Dias sem movimento e sem caixa no CPlug não aparecem (o saldo passa igual para o dia seguinte).</p>`}
+      <div class="row" style="align-items:center;gap:8px"><h2 style="margin:0">Histórico</h2><span class="spacer"></span>
+        <input type="date" id="cv-from" value="${d.from}" style="max-width:170px"> <input type="date" id="cv-to" value="${d.to}" style="max-width:170px"></div>
+      ${shown.length ? `<div class="table-wrap" style="margin-top:8px"><table>
+        <thead><tr><th>Dia</th><th class="num">Vendas em dinheiro (CPlug)</th><th class="num">Sangrias + recolhido</th><th class="num">Diferença</th>
+          ${d.places.map((p) => `<th class="num">Saldo final ${esc(p.name)}</th>`).join('')}<th></th></tr></thead>
+        <tbody>${shown.map((x) => `<tr data-day="${x.date}" style="cursor:pointer;${x.date === CV.day ? 'background:#f6f3fa' : ''}">
+          <td class="nowrap">${fmtDate(x.date, false)}</td><td class="num">${brl(daySales(x))}</td>
+          <td class="num">${brl(x.cofre.sangrias + x.cofre.recolhido)}</td>
+          <td class="num ${Math.abs(dayDiff(x)) > 100 ? 'qty-neg' : ''}">${x.caixas.some((c) => c.diferenca !== null) ? brl(dayDiff(x)) : '—'}</td>
+          ${x.caixas.map((c) => `<td class="num ${red(c.final)}">${brl(c.final)}</td>`).join('')}<td class="num ${red(x.cofre.final)}">${brl(x.cofre.final)}</td>
+          <td class="num">${status(x)}</td></tr>`).join('')}</tbody></table></div>
+        <p class="small muted">Clique num dia para ver o demonstrativo. Dias sem caixa e sem movimento não aparecem.</p>` : '<p class="muted">Nada neste período.</p>'}
     </div>
-    <div class="card">
-      <h2 style="margin-top:0">Movimentos lançados</h2>
-      <div class="table-wrap"><table><thead><tr><th>Dia</th><th>Tipo</th><th>Onde</th><th class="num">Valor</th><th>Observação</th><th>Por</th><th></th></tr></thead>
-        <tbody>${d.moves.map((x) => `<tr ${x.deleted_at ? 'style="opacity:.5;text-decoration:line-through"' : ''}><td class="nowrap">${fmtDate(x.date, false)}</td><td>${esc(x.label)}</td><td>${esc(x.place || '')}</td>
-          <td class="num">${money(x.amount_cents)}</td><td class="small">${esc(x.note || '')}</td><td class="small">${esc(x.created_by || '')}${x.deleted_at ? `<div class="muted">apagado por ${esc(x.deleted_by || '')}</div>` : ''}</td>
-          <td>${d.can_delete && !x.deleted_at ? `<button class="btn-secondary btn-sm" data-del="${x.id}">Apagar</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Nenhum movimento no período.</td></tr>'}</tbody></table></div>
-    </div>`;
+    <p class="small muted">Como ler: <strong>esperado</strong> = saldo inicial + reforço + vendas em dinheiro − sangrias (valor do CPlug; Operador 1 = Caixa 1,
+      Operador 2 = Caixa 2). <strong>Saldo final</strong> do caixa = contado − recolhido ao cofre; ele vira o saldo inicial do dia seguinte.
+      Diferença até R$ 1,00 é tolerada. Só controle: nada é lançado no financeiro.</p>`;
+
   const reload = () => guard(renderCashVault);
   const loc = $('#cv-loc');
-  if (loc) loc.addEventListener('change', (e) => { CV.loc = e.target.value; reload(); });
+  if (loc) loc.addEventListener('change', (e) => { CV.loc = e.target.value; CV.day = null; reload(); });
   $('#cv-from').addEventListener('change', (e) => { CV.from = e.target.value; reload(); });
   $('#cv-to').addEventListener('change', (e) => { CV.to = e.target.value; reload(); });
-  const typeSel = $('#cv-type');
-  const placeSel = $('#cv-place');
-  const syncPlace = () => {
-    const kind = typeSel.selectedOptions[0].dataset.place;
-    $('#cv-place-field').classList.toggle('hidden', kind === 'cofre');
-    [...placeSel.options].forEach((o) => { o.disabled = kind === 'caixa' && o.dataset.kind !== 'caixa'; });
-    if (placeSel.selectedOptions[0].disabled) placeSel.value = [...placeSel.options].find((o) => !o.disabled).value;
-  };
-  typeSel.addEventListener('change', syncPlace);
-  syncPlace();
-  const form = $('#cv-form');
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    submitWith(form, async (data) => {
-      await api('/api/admin/caixa-cofre/movimentos', { method: 'POST', body: { ...data, location_id: CV.loc } });
-      toast('Movimento registrado.', 'ok');
-      reload();
-    });
-  });
+  $$('[data-day]').forEach((tr) => tr.addEventListener('click', () => { CV.day = tr.dataset.day; reload(); }));
+  const prev = $('#cv-prev');
+  if (prev) prev.addEventListener('click', () => { CV.day = shown[idx + 1].date; reload(); });
+  const next = $('#cv-next');
+  if (next) next.addEventListener('click', () => { CV.day = shown[idx - 1].date; reload(); });
   $$('[data-del]').forEach((b) => b.addEventListener('click', () => guard(async () => {
     if (!confirm('Apagar este movimento? Ele fica riscado no histórico.')) return;
     await api(`/api/admin/caixa-cofre/movimentos/${b.dataset.del}`, { method: 'DELETE' });
     reload();
   })));
+  $('#cv-new').addEventListener('click', () => {
+    const bg = openModal(`<h2 style="margin-top:0">Lançar movimento · ${esc(d.location.name)}</h2>
+      <form id="cv-form">
+        <div class="field"><label>O que aconteceu *</label><select name="type" id="cv-type">${d.types.map((t) => `<option value="${t.key}" data-place="${t.place}">${esc(t.label)}</option>`).join('')}</select></div>
+        <div class="field" id="cv-place-field"><label>Qual caixa *</label><select name="place_id" id="cv-place">${d.places.map((p) => `<option value="${p.id}" data-kind="${p.kind}">${esc(p.name)}</option>`).join('')}</select></div>
+        <div class="form-grid">
+          <div class="field"><label>Valor (R$) *</label><input name="amount" inputmode="decimal" required></div>
+          <div class="field"><label>Data</label><input type="date" name="date" value="${todayLocal()}" max="${todayLocal()}"></div>
+        </div>
+        <div class="field"><label>Observação</label><input name="note" placeholder="Ex.: envelope nº 12 · depósito Santander · gelo"></div>
+        <div class="row"><button type="submit" class="btn-ok">Registrar</button><button type="button" class="btn-secondary" data-close>Cancelar</button></div>
+      </form>`);
+    const typeSel = $('#cv-type', bg);
+    const placeSel = $('#cv-place', bg);
+    const syncPlace = () => {
+      const kind = typeSel.selectedOptions[0].dataset.place;
+      $('#cv-place-field', bg).classList.toggle('hidden', kind === 'cofre');
+      $('#cv-place-field label', bg).textContent = kind === 'any' ? 'Onde *' : 'Qual caixa *';
+      [...placeSel.options].forEach((o) => { o.disabled = kind === 'caixa' && o.dataset.kind !== 'caixa'; });
+      if (placeSel.selectedOptions[0].disabled) placeSel.value = [...placeSel.options].find((o) => !o.disabled).value;
+    };
+    typeSel.addEventListener('change', syncPlace);
+    syncPlace();
+    const form = $('#cv-form', bg);
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      submitWith(form, async (data) => {
+        await api('/api/admin/caixa-cofre/movimentos', { method: 'POST', body: { ...data, location_id: CV.loc } });
+        closeModal();
+        toast('Movimento registrado.', 'ok');
+        CV.day = data.date || CV.day;
+        reload();
+      });
+    });
+  });
 }
 
 // Histórico dos caixas (fechamento no CPlug): por dia e loja, cada abertura, diferença e alertas; resumo por operador.
