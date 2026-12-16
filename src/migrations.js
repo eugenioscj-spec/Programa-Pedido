@@ -1119,6 +1119,43 @@ const MIGRATIONS = [
       `);
     },
   },
+  {
+    version: 22,
+    name: 'Controle de caixa e cofre por loja (Caixa 1, Caixa 2, Cofre) com movimentos',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS cash_places (
+          id INTEGER PRIMARY KEY,
+          location_id INTEGER NOT NULL REFERENCES locations(id),
+          kind TEXT NOT NULL CHECK (kind IN ('caixa', 'cofre')),
+          name TEXT NOT NULL,
+          operator TEXT,
+          sort INTEGER NOT NULL DEFAULT 0,
+          active INTEGER NOT NULL DEFAULT 1
+        );
+        CREATE TABLE IF NOT EXISTS cash_moves (
+          id INTEGER PRIMARY KEY,
+          location_id INTEGER NOT NULL REFERENCES locations(id),
+          date TEXT NOT NULL,
+          type TEXT NOT NULL,
+          place_id INTEGER NOT NULL REFERENCES cash_places(id),
+          amount_cents INTEGER NOT NULL,
+          note TEXT,
+          created_by TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          deleted_at TEXT,
+          deleted_by TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_cash_moves_loc_date ON cash_moves(location_id, date);
+      `);
+      const ins = db.prepare('INSERT INTO cash_places (location_id, kind, name, operator, sort) VALUES (?, ?, ?, ?, ?)');
+      for (const l of db.prepare("SELECT id FROM locations WHERE kind = 'loja'").all()) {
+        ins.run(l.id, 'caixa', 'Caixa 1', 'Operador 1', 1);
+        ins.run(l.id, 'caixa', 'Caixa 2', 'Operador 2', 2);
+        ins.run(l.id, 'cofre', 'Cofre', null, 9);
+      }
+    },
+  },
 ];
 
 const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

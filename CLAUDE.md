@@ -8,7 +8,7 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
 - Render (plano pago, com disco `/data`, `DB_PATH=/data/oggi.db`). Publica sozinho a cada push na branch
   **`claude/oggi-sorvetes-b2b-ordering-lbo3ri`** (é nela que se trabalha; não há PR).
 - Node 22, Express 5, better-sqlite3, front-end em JS puro (`public/`). Testes: `npm test` (node:test) — rodar antes de enviar.
-- Migrações versionadas em `src/migrations.js` (cópia de segurança automática antes de migrar). Hoje: versão 21.
+- Migrações versionadas em `src/migrations.js` (cópia de segurança automática antes de migrar). Hoje: versão 22.
 - Datas sempre por `src/time.js`. Kardex imutável (correção = estorno). Dinheiro em centavos.
 - Variáveis no Render (o usuário cadastra; nunca pedir no chat): `CPLUG_EMPRESA/USUARIO/SENHA`,
   `REDE_CLIENT_ID/SECRET`, `REDE_USUARIO/SENHA` (produção), `ITAU_CLIENT_ID/SECRET`, `ITAU_CONTAS`
@@ -177,6 +177,16 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     problema: Loja 1 3 aberturas, diferença 0 (sem venda em dinheiro no CPlug, mas R$ 518,30 de dinheiro registrado = fundos
     237,50 + 280,80, não fixos); Loja 2 3 aberturas, falta R$ 0,87 (Operador 2 fechou 15:06:28 e reabriu 15:06:40). Ainda faltam do dono:
     fundo de troco, limite para sangria, horários limite, envelopes/cofre, política de diferenças, quem recebe os alertas.
+    16/12: CAIXA E COFRE POR LOJA (pedido do dono): `src/cash-control.js`, migração 22 (cash_places: Caixa 1 = Operador 1,
+    Caixa 2 = Operador 2, Cofre, por loja; cash_moves: saldo_inicial/contagem, reforco cofre→caixa, sangria e recolhimento
+    caixa→cofre, deposito/pagamento/retirada/entrada no cofre; apagar = riscado, só master). Tela Lojas → "Caixa e cofre" (master)
+    e "Caixa e cofre" no menu do usuário da loja (só a loja dele). Dia a dia: saldo inicial, reforço, vendas em dinheiro
+    (= esperado CPlug − inicial − reforços + sangrias), sangrias, esperado/contado/diferença (CPlug), recolhido, saldo final
+    (= contado − recolhido; sem CPlug = conta dos movimentos). Alerta: soma das vendas calculadas ≠ dinheiro do CPlug (sangria/
+    reforço não lançado ou não feito no CPlug), operador sem caixa ligado (folguista), saldo negativo, contagem do cofre diferente.
+    SEPARADO do financeiro (não mexe nas contas "Cofre"/"Caixa" de bank_accounts nem na tela antiga "Enviar ao cofre"; pagamento
+    do cofre ainda precisa ser lançado no financeiro). Perguntar ao dono: aposentar o "Enviar ao cofre" antigo? Folguista: ligar
+    o usuário dele a um caixa (hoje só pelo banco: cash_places.operator).
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e
     alertas, relatório automático de segunda-feira, cópia de segurança fora do Render, feriados no "dia útil".

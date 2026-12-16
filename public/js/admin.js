@@ -63,13 +63,13 @@ async function guard(fn) {
   }
 }
 
-const STORE_VIEWS = ['loja-estoque', 'loja-repor', 'loja-cofre'];
+const STORE_VIEWS = ['loja-estoque', 'loja-repor', 'loja-cofre', 'caixa-cofre'];
 const isMaster = () => A.admin && A.admin.role === 'master';
 
 // Menu por áreas: cada área tem suas telas (submenu na segunda linha do topo).
 const GROUPS = {
   geral: { label: 'Visão geral', items: [['visao-geral', 'Painel executivo'], ['painel', 'Operação do dia']] },
-  lojas: { label: 'Lojas', items: [['vendas-lojas', 'Vendas'], ['conferencia', 'Conferência'], ['caixas', 'Caixas'], ['lojas', 'Cadastro das lojas']] },
+  lojas: { label: 'Lojas', items: [['vendas-lojas', 'Vendas'], ['conferencia', 'Conferência'], ['caixas', 'Caixas (CPlug)'], ['caixa-cofre', 'Caixa e cofre'], ['lojas', 'Cadastro das lojas']] },
   distribuicao: { label: 'Distribuição', items: [['pedidos', 'Pedidos', 'badge-novos'], ['clientes', 'Clientes', 'badge-clientes'], ['crm', 'CRM'],
     ['estoque', 'Estoque da câmara'], ['movimentar', 'Entrada / Saída'], ['movimentos', 'Histórico'], ['produtos', 'Produtos']] },
   financeiro: { label: 'Financeiro', items: [['financeiro', 'Financeiro']] },
@@ -91,7 +91,7 @@ function renderSubnav(view) {
 
 function setView(view) {
   if (!isMaster() && !STORE_VIEWS.includes(view)) view = 'loja-estoque';
-  if (isMaster() && (STORE_VIEWS.includes(view) || !VIEW_GROUP[view])) view = 'visao-geral';
+  if (isMaster() && !VIEW_GROUP[view]) view = 'visao-geral';
   A.view = view;
   $$('#nav [data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   renderSubnav(view);
@@ -116,6 +116,7 @@ function setView(view) {
     'vendas-lojas': renderStoreSales,
     conferencia: renderConciliation,
     caixas: renderCashHistory,
+    'caixa-cofre': renderCashVault,
     lojas: renderStoresRegistry,
     registro: renderAudit,
     config: renderConfig,
@@ -2521,6 +2522,108 @@ async function renderConciliation() {
     try { await api('/api/admin/integracoes/rede/rotina/buscar', { method: 'POST', body: { from: CF.from, to: CF.to } }); } finally { btn.disabled = false; }
     reload();
   }));
+}
+
+// Caixa e cofre de cada loja: saldo de Caixa 1, Caixa 2 e Cofre, histórico dia a dia e lançamento de movimentos.
+const CV = { loc: '', from: null, to: null };
+async function renderCashVault() {
+  const q = new URLSearchParams();
+  if (CV.loc) q.set('location_id', CV.loc);
+  if (CV.from) q.set('from', CV.from);
+  if (CV.to) q.set('to', CV.to);
+  const d = await api(`/api/admin/caixa-cofre?${q}`);
+  CV.loc = String(d.location.id); CV.from = d.from; CV.to = d.to;
+  const m = (c) => (c === null || c === undefined ? '—' : money(c));
+  const neg = (c, txt) => (c < 0 ? `<strong class="qty-neg">${txt}</strong>` : txt);
+  const caixas = d.places.filter((p) => p.kind === 'caixa');
+  const cofre = d.places.find((p) => p.kind === 'cofre');
+  const typeOpts = d.types.map((t) => `<option value="${t.key}" data-place="${t.place}">${esc(t.label)}</option>`).join('');
+  const lojaSel = d.lojas.length > 1
+    ? `<select id="cv-loc" style="max-width:200px">${d.lojas.map((l) => `<option value="${l.id}" ${String(l.id) === CV.loc ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select>`
+    : `<strong>${esc(d.location.name)}</strong>`;
+  const dayRows = (x) => {
+    const span = x.caixas.length + 1 + (x.alerts.length ? 1 : 0);
+    const rows = x.caixas.map((c, i) => `<tr>
+      ${i === 0 ? `<td class="nowrap" rowspan="${span}" style="border-top:2px solid #ddd"><strong>${fmtDate(x.date, false)}</strong>${x.cash_sales !== null ? `<div class="small muted">vendas em dinheiro no CPlug: ${money(x.cash_sales)}</div>` : ''}</td>` : ''}
+      <td class="nowrap">${esc(c.name)}</td><td class="num">${m(c.inicial)}</td><td class="num">${c.reforcos ? money(c.reforcos) : '—'}</td><td class="num">${m(c.vendas)}</td>
+      <td class="num">${c.sangrias ? money(c.sangrias) : '—'}</td><td class="num">${m(c.esperado)}</td><td class="num">${m(c.contado)}</td>
+      <td class="num">${c.diferenca === null ? '—' : Math.abs(c.diferenca) > 100 ? `<strong class="qty-neg">${money(c.diferenca)}</strong>` : money(c.diferenca)}</td>
+      <td class="num">${c.recolhido ? money(c.recolhido) : '—'}</td><td class="num"><strong>${neg(c.final, money(c.final))}</strong></td></tr>`).join('');
+    const cf = x.cofre;
+    const cofreRow = `<tr style="background:#f6f3fa"><td><strong>${esc(cf.name)}</strong></td>
+      <td class="num">${money(cf.inicial)}${cf.ajuste ? `<div class="small qty-neg">contagem ${money(cf.ajuste)}</div>` : ''}</td>
+      <td colspan="3" class="small">entrou: sangrias ${money(cf.sangrias)} + recolhido ${money(cf.recolhido)}${cf.entradas ? ` + outras ${money(cf.entradas)}` : ''}</td>
+      <td colspan="4" class="small">saiu: reforços ${money(cf.reforcos)}${cf.depositos ? ` · depósitos ${money(cf.depositos)}` : ''}${cf.pagamentos ? ` · pagamentos ${money(cf.pagamentos)}` : ''}${cf.retiradas ? ` · outras ${money(cf.retiradas)}` : ''}</td>
+      <td class="num"><strong>${neg(cf.final, money(cf.final))}</strong></td></tr>`;
+    const al = x.alerts.length ? `<tr><td colspan="10" class="small" style="background:#fdecea">${x.alerts.map((a) => `⚠️ ${esc(a)}`).join('<br>')}</td></tr>` : '';
+    return rows + cofreRow + al;
+  };
+  app.innerHTML = `
+    <div class="section-head"><h1>Caixa e cofre</h1><span class="spacer"></span>${lojaSel}
+      <input type="date" id="cv-from" value="${d.from}" style="max-width:170px"> <input type="date" id="cv-to" value="${d.to}" style="max-width:170px"></div>
+    <p class="small muted">O caixa abre com o saldo que ficou (fundo/reforço) e fecha com <strong>saldo inicial + reforços + vendas em dinheiro − sangrias</strong>.
+      O esperado e o contado no fechamento vêm do CPlug (Operador 1 = Caixa 1, Operador 2 = Caixa 2). O cofre recebe as sangrias e o recolhido no fechamento;
+      dele saem o reforço dos caixas, os depósitos e os pagamentos em dinheiro. Só controle: nada é lançado no financeiro.</p>
+    <div class="grid grid-3" style="margin-bottom:14px">
+      ${[...caixas, cofre].map((p) => `<div class="card stat"><div class="label">${esc(p.name)}${p.operator ? ` <span class="muted">(${esc(p.operator)})</span>` : ''}</div>
+        <div class="value">${p.balance === null ? '—' : neg(p.balance, money(p.balance))}</div><div class="small muted">saldo atual</div></div>`).join('')}
+    </div>
+    ${!d.started ? '<div class="alert alert-warn">Para começar, lance o <strong>saldo inicial</strong> de cada caixa e do cofre (o dinheiro contado agora), no quadro abaixo.</div>' : ''}
+    <div class="card">
+      <h2 style="margin-top:0">Lançar movimento</h2>
+      <form id="cv-form"><div class="form-grid">
+        <div class="field"><label>Tipo *</label><select name="type" id="cv-type">${typeOpts}</select></div>
+        <div class="field" id="cv-place-field"><label>Onde *</label><select name="place_id" id="cv-place">${d.places.map((p) => `<option value="${p.id}" data-kind="${p.kind}">${esc(p.name)}</option>`).join('')}</select></div>
+        <div class="field"><label>Valor (R$) *</label><input name="amount" inputmode="decimal" required></div>
+        <div class="field"><label>Data</label><input type="date" name="date" value="${todayLocal()}" max="${todayLocal()}"></div>
+      </div>
+      <div class="field"><label>Observação</label><input name="note" placeholder="Ex.: envelope nº 12 · depósito Santander · gelo"></div>
+      <button type="submit" class="btn-ok">Registrar</button></form>
+    </div>
+    <div class="card">
+      <h2 style="margin-top:0">Acompanhamento dia a dia</h2>
+      ${!d.days.length ? '<p class="muted">Sem movimentos neste período.</p>' : `<div class="table-wrap"><table>
+        <thead><tr><th>Dia</th><th></th><th class="num">Saldo inicial</th><th class="num">Reforço</th><th class="num">Vendas em dinheiro</th><th class="num">Sangrias</th>
+          <th class="num">Esperado (CPlug)</th><th class="num">Contado</th><th class="num">Diferença</th><th class="num">Recolhido ao cofre</th><th class="num">Saldo final</th></tr></thead>
+        <tbody>${d.days.filter((x) => x.moves.length || x.alerts.length || x.caixas.some((c) => c.esperado !== null) || x.date === d.to).map(dayRows).join('')}</tbody></table></div>
+        <p class="small muted">Dias sem movimento e sem caixa no CPlug não aparecem (o saldo passa igual para o dia seguinte).</p>`}
+    </div>
+    <div class="card">
+      <h2 style="margin-top:0">Movimentos lançados</h2>
+      <div class="table-wrap"><table><thead><tr><th>Dia</th><th>Tipo</th><th>Onde</th><th class="num">Valor</th><th>Observação</th><th>Por</th><th></th></tr></thead>
+        <tbody>${d.moves.map((x) => `<tr ${x.deleted_at ? 'style="opacity:.5;text-decoration:line-through"' : ''}><td class="nowrap">${fmtDate(x.date, false)}</td><td>${esc(x.label)}</td><td>${esc(x.place || '')}</td>
+          <td class="num">${money(x.amount_cents)}</td><td class="small">${esc(x.note || '')}</td><td class="small">${esc(x.created_by || '')}${x.deleted_at ? `<div class="muted">apagado por ${esc(x.deleted_by || '')}</div>` : ''}</td>
+          <td>${d.can_delete && !x.deleted_at ? `<button class="btn-secondary btn-sm" data-del="${x.id}">Apagar</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Nenhum movimento no período.</td></tr>'}</tbody></table></div>
+    </div>`;
+  const reload = () => guard(renderCashVault);
+  const loc = $('#cv-loc');
+  if (loc) loc.addEventListener('change', (e) => { CV.loc = e.target.value; reload(); });
+  $('#cv-from').addEventListener('change', (e) => { CV.from = e.target.value; reload(); });
+  $('#cv-to').addEventListener('change', (e) => { CV.to = e.target.value; reload(); });
+  const typeSel = $('#cv-type');
+  const placeSel = $('#cv-place');
+  const syncPlace = () => {
+    const kind = typeSel.selectedOptions[0].dataset.place;
+    $('#cv-place-field').classList.toggle('hidden', kind === 'cofre');
+    [...placeSel.options].forEach((o) => { o.disabled = kind === 'caixa' && o.dataset.kind !== 'caixa'; });
+    if (placeSel.selectedOptions[0].disabled) placeSel.value = [...placeSel.options].find((o) => !o.disabled).value;
+  };
+  typeSel.addEventListener('change', syncPlace);
+  syncPlace();
+  const form = $('#cv-form');
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    submitWith(form, async (data) => {
+      await api('/api/admin/caixa-cofre/movimentos', { method: 'POST', body: { ...data, location_id: CV.loc } });
+      toast('Movimento registrado.', 'ok');
+      reload();
+    });
+  });
+  $$('[data-del]').forEach((b) => b.addEventListener('click', () => guard(async () => {
+    if (!confirm('Apagar este movimento? Ele fica riscado no histórico.')) return;
+    await api(`/api/admin/caixa-cofre/movimentos/${b.dataset.del}`, { method: 'DELETE' });
+    reload();
+  })));
 }
 
 // Histórico dos caixas (fechamento no CPlug): por dia e loja, cada abertura, diferença e alertas; resumo por operador.

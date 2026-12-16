@@ -434,6 +434,32 @@ function createApp(db, { testMode = false } = {}) {
     res.status(201).json({ id });
   });
 
+  // Controle de caixa e cofre por loja (Caixa 1, Caixa 2, Cofre). O usuário da loja só vê e lança na loja dele;
+  // apagar movimento é só do master.
+  const cashControl = require('./cash-control').createCashControl(db);
+  const cashLoc = (req) => {
+    const loc = storeLocation(req) || (req.admin.role === 'master' ? db.prepare("SELECT id FROM locations WHERE kind = 'loja' AND active = 1 ORDER BY name LIMIT 1").get()?.id : null);
+    if (!loc) throw new BusinessError('Escolha a loja.');
+    return loc;
+  };
+  admin.get('/caixa-cofre', (req, res) => {
+    const r = cashControl.report({ locationId: cashLoc(req), from: req.query.from, to: req.query.to });
+    const lojas = req.admin.role === 'master' ? db.prepare("SELECT id, name FROM locations WHERE kind = 'loja' AND active = 1 ORDER BY name").all() : [r.location];
+    res.json({ ...r, lojas, can_delete: req.admin.role === 'master' });
+  });
+  admin.post('/caixa-cofre/movimentos', (req, res) => {
+    const b = req.body || {};
+    const id = cashControl.addMove({ locationId: cashLoc(req), type: b.type, placeId: b.place_id, date: b.date, amount: b.amount, note: b.note, user: req.admin.name });
+    res.status(201).json({ id });
+  });
+  admin.delete('/caixa-cofre/movimentos/:id', (req, res) => {
+    if (req.admin.role !== 'master') return res.status(403).json({ error: 'Só o master apaga movimentos.' });
+    const m = db.prepare('SELECT location_id FROM cash_moves WHERE id = ?').get(idParam(req));
+    if (!m) throw new BusinessError('Movimento não encontrado.', 404);
+    cashControl.removeMove(idParam(req), req.admin.name);
+    res.json({ ok: true });
+  });
+
   // ---------- daqui para baixo: só master ----------
   admin.use(requireMaster);
 
