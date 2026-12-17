@@ -254,3 +254,22 @@ test('relatório de caixa curto por loja e dia; envio só a contatos autorizados
   await wa.send(t, { to: 'contato', number: '27999990000' });
   assert.equal(lib.sent[0].jid, '5527999990000@s.whatsapp.net');
 });
+
+test('caixa de hoje (prévia ao vivo, não guarda): caixa aberto mostra o dinheiro registrado até agora', () => {
+  const { db, st2 } = salesDb();
+  const loja2 = db.prepare("SELECT id FROM locations WHERE name LIKE 'Loja 2%'").get().id;
+  db.prepare("INSERT INTO cplug_daily_totals (store_id, date, products_cents, other_cents, payments_cents, item_count) VALUES (?, '2026-12-17', 45000, 0, 45000, 1)").run(st2);
+  const rows = (reg, inf) => ({ registrado: { dinheiro: reg, total: reg }, informado: { dinheiro: inf, total: inf }, diferenca: { dinheiro: inf - reg, total: inf - reg } });
+  const live = { stores: [{ id: '2', name: 'BURITIS', errors: [], cash: { problems: [], sessions: [
+    { operator: 'Operador 1', opened_at: '11:05:00', closed_at: null, rows: { registrado: { dinheiro: 25000, total: 70000 } } },
+  ] } }] };
+  const rel = createRelatorioSocios(db);
+  const t = rel.cashText('2026-12-17', loja2, { live, now: '15:40' });
+  assert.match(t, /Caixa · Loja 2 · hoje 17\/12 \(parcial, 15:40\)/);
+  assert.match(t, /Vendas até agora: R\$ 450,00/);
+  assert.match(t, /\*Operador 1\* · aberto desde 11:05 · dinheiro no caixa \(CPlug\): R\$ 250,00/);
+  assert.match(t, /ainda aberto/);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM cplug_cash_days').get().n, 0, 'não guarda');
+  live.stores[0].cash.sessions.push({ operator: 'Operador 2', opened_at: '09:00:00', closed_at: '14:00:00', rows: rows(10000, 9900) });
+  assert.match(rel.cashText('2026-12-17', loja2, { live }), /\*Operador 2\* · 09:00 às 14:00\nDinheiro: esperado R\$ 100,00 · contado R\$ 99,00\n✅ falta R\$ 1,00 \(dentro da tolerância\)/);
+});

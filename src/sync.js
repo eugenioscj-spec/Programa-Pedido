@@ -261,7 +261,14 @@ function createSync(db, { fetchDay = cplug.fetchDay, fetchCash = fetchDay === cp
     setTimeout(tick, 60 * 1000).unref?.();
   }
 
-  return { run, runCash, missingCashDays, cashSince, due, start, saveDay, saveCash, configured, isRunning: () => running };
+  // Caixa de um dia SEM guardar (prévia de hoje, com caixas ainda abertos): o fechamento da madrugada grava o definitivo.
+  async function peekCash(date) {
+    if (!fetchCash) throw new Error('Leitura do caixa indisponível.');
+    if (!configured()) throw new Error('Faltam as variáveis CPLUG_EMPRESA, CPLUG_USUARIO e CPLUG_SENHA no servidor.');
+    return fetchCash({ date, empresa: env.CPLUG_EMPRESA, usuario: env.CPLUG_USUARIO, senha: env.CPLUG_SENHA });
+  }
+
+  return { peekCash, run, runCash, missingCashDays, cashSince, due, start, saveDay, saveCash, configured, isRunning: () => running };
 }
 
 module.exports = { createSync, rank, tokens, cplugKind };

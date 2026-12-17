@@ -203,7 +203,9 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     contado e sobra/falta, caixa sem fechamento, sessão sem dinheiro numa linha, resultado) — tela "Relatório de caixa de uma loja"
     (busca o fechamento no CPlug se faltar; POST /integracoes/whatsapp/caixa/enviar). Contatos autorizados (settings
     whatsapp_contatos, números SÓ no banco): o sistema só manda a eles, ao grupo ou ao próprio número. 1º pedido do dono:
-    caixa de 16/12 da Loja 2 para o celular dele (ele cadastra o número na tela).
+    caixa de 16/12 da Loja 2 para o celular dele (ele cadastra o número na tela). QR Code conectado pelo dono em 17/12.
+    HOJE = prévia (`sync.peekCash`: lê o caixa ao vivo sem guardar + atualiza as vendas do dia); caixa aberto mostra o dinheiro
+    registrado até agora; a conferência sai depois do fechamento (o definitivo é gravado na madrugada).
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e
     alertas, relatório automático de segunda-feira, cópia de segurança fora do Render, feriados no "dia útil".

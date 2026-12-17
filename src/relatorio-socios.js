@@ -27,7 +27,7 @@ function addMonths(ym, n) {
 }
 
 function createRelatorioSocios(db, { analytics = null, conciliacao = null } = {}) {
-  const stores = () => db.prepare(`SELECT l.id AS location_id, l.name, s.id AS store_id
+  const stores = () => db.prepare(`SELECT l.id AS location_id, l.name, s.id AS store_id, s.external_id
     FROM locations l LEFT JOIN int_stores s ON s.location_id = l.id AND s.source = 'cplug'
     WHERE l.kind = 'loja' AND l.active = 1 ORDER BY l.name`).all();
   const dayTotal = (storeId, d) => {
@@ -159,11 +159,24 @@ function createRelatorioSocios(db, { analytics = null, conciliacao = null } = {}
   }
 
   // Relatório curto do CAIXA de uma loja num dia (fechamento do CPlug, por operador).
-  function cashDay(date, locationId) {
+  // live = resultado de sync.peekCash (prévia de hoje, não guardado); sem live, lê o que está no banco.
+  function cashDay(date, locationId, { live = null } = {}) {
     if (!T.isDate(String(date || ''))) throw new Error('Data inválida.');
     const loja = stores().find((l) => l.location_id === Number(locationId));
     if (!loja) throw new Error('Loja não encontrada.');
     if (!loja.store_id) throw new Error(`${loja.name}: sem ligação com o CPlug.`);
+    if (live) {
+      const e = (live.stores || []).find((x) => String(x.id ?? x.name) === String(loja.external_id));
+      const ses = e && e.cash ? e.cash.sessions.map((x) => {
+        const r = x.rows || {};
+        const g = (k, c) => (r[k] && r[k][c] != null ? r[k][c] : null);
+        const cashDiff = g('diferenca', 'dinheiro');
+        return { operator: x.operator, opened_at: x.opened_at, closed_at: x.closed_at, cash_informed_cents: g('informado', 'dinheiro'),
+          cash_registered_cents: g('registrado', 'dinheiro'), cash_diff_cents: cashDiff, other_diff: Math.round((g('diferenca', 'total') || 0) - (cashDiff || 0)), rows: r };
+      }) : [];
+      const problems = e ? [...(e.errors || []), ...((e.cash && e.cash.problems) || [])].join(' | ') || null : 'loja não encontrada no CPlug';
+      return { loja, date, found: !!(e && e.cash), live: true, problems, sessions: ses, sales: dayTotal(loja.store_id, date), pay: payments(loja.store_id, date), tolerance: tolerance() };
+    }
     const day = db.prepare('SELECT openings, problems FROM cplug_cash_days WHERE store_id = ? AND date = ?').get(loja.store_id, date) || null;
     const sessions = day ? db.prepare('SELECT * FROM cplug_cash_sessions WHERE store_id = ? AND date = ? ORDER BY opened_at, seq').all(loja.store_id, date).map((x) => {
       let rows = {}; try { rows = JSON.parse(x.rows_json || '{}'); } catch { rows = {}; }
@@ -173,16 +186,22 @@ function createRelatorioSocios(db, { analytics = null, conciliacao = null } = {}
     return { loja, date, found: !!day, problems: day ? day.problems : null, sessions, sales: dayTotal(loja.store_id, date), pay: payments(loja.store_id, date), tolerance: tolerance() };
   }
 
-  function cashText(date, locationId) {
-    const r = cashDay(date, locationId);
+  function cashText(date, locationId, { live = null, now = null } = {}) {
+    const r = cashDay(date, locationId, { live });
     const hm = (t) => (t ? String(t).slice(0, 5) : '');
-    const L = [`*Caixa · ${r.loja.name} · ${weekday(date)} ${dm(date)}*`, ''];
-    if (!r.found) { L.push('O fechamento de caixa deste dia ainda não foi lido do CPlug.'); return L.join('\n'); }
-    if (r.sales !== null) L.push(`Vendas do dia: ${money(r.sales)} · em dinheiro: ${money(r.pay.dinheiro)}`);
+    const partial = !!live;
+    const L = [partial ? `*Caixa · ${r.loja.name} · hoje ${dm(date)} (parcial${now ? `, ${now}` : ''})*` : `*Caixa · ${r.loja.name} · ${weekday(date)} ${dm(date)}*`, ''];
+    if (!r.found) { L.push(partial ? `Não consegui ler o caixa no CPlug${r.problems ? ` (${r.problems})` : ''}.` : 'O fechamento de caixa deste dia ainda não foi lido do CPlug.'); return L.join('\n'); }
+    if (r.sales !== null) L.push(`Vendas ${partial ? 'até agora' : 'do dia'}: ${money(r.sales)} · em dinheiro: ${money(r.pay.dinheiro)}`);
+    if (partial && !r.sessions.length) L.push('Nenhum caixa aberto ainda.');
     let total = 0; const alerts = [];
     for (const x of r.sessions) {
       L.push('');
       const op = x.operator || 'Sem operador';
+      if (!x.closed_at && partial) {
+        L.push(`*${op}* · aberto desde ${hm(x.opened_at)} · dinheiro no caixa (CPlug): ${money(x.cash_registered_cents)}`);
+        continue;
+      }
       if (!x.closed_at) {
         L.push(`*${op}* · abriu ${hm(x.opened_at)} · ⚠️ sem fechamento`);
         alerts.push(`${op} não fechou o caixa`);
@@ -202,6 +221,7 @@ function createRelatorioSocios(db, { analytics = null, conciliacao = null } = {}
     }
     if (r.problems) alerts.push('problema na leitura do relatório');
     L.push('');
+    if (partial && !r.sessions.some((x) => x.closed_at)) { L.push('*Resultado:* caixa(s) ainda aberto(s); a conferência sai depois do fechamento.'); return L.join('\n'); }
     const res = total === 0 ? 'bateu' : `${total > 0 ? 'sobra' : 'falta'} ${money(Math.abs(total))}`;
     L.push(`*Resultado:* ${alerts.length ? '⚠️' : '✅'} ${res}${alerts.length ? ` · atenção: ${alerts.join('; ')}` : ''}`);
     return L.join('\n');

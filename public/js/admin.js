@@ -2031,7 +2031,8 @@ async function renderWhatsappCard() {
         </select></div>
         <div class="field"><label>&nbsp;</label><button id="wa-cx-send">Enviar</button></div>` : ''}
     </div>
-    <p class="small muted">Se o fechamento desse dia ainda não foi lido do CPlug, o sistema busca antes (leva ~1 minuto).</p>
+    <p class="small muted">Se o fechamento desse dia ainda não foi lido do CPlug, o sistema busca antes (leva ~1 minuto).
+      <strong>Hoje</strong> = prévia: atualiza as vendas e lê o caixa ao vivo no CPlug (1 a 2 minutos), sem guardar.</p>
     ${WA.cxPreview ? `<pre style="white-space:pre-wrap;background:#f6f7f9;border-radius:8px;padding:12px;max-width:520px">${esc(WA.cxPreview)}</pre>` : ''}
     <h3 style="margin-bottom:4px">Contatos autorizados</h3>
     <p class="small muted">Números que podem receber relatórios individualmente (além do grupo). Use DDD + número.</p>
