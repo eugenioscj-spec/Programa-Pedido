@@ -1,5 +1,7 @@
 'use strict';
 
+const crypto = require('crypto');
+
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -131,7 +133,27 @@ function createApp(db, { testMode = false, whatsappLib = null } = {}) {
 
   // Perfis do painel: master (tudo) e loja (só estoque sem valores e reposição da própria loja).
   const ROLES = { master: 'Master', loja: 'Loja' };
+  // Acesso do Claude (assistente), autorizado pelo dono em 17/12/2026: chave CLAUDE_API_KEY no Render (mín. 32 caracteres),
+  // enviada no cabeçalho X-API-Key. LÊ tudo (GET) e só roda as ações combinadas (CLAUDE_ACOES): robôs de consulta do CPlug
+  // e o relatório de caixa no WhatsApp para o dono/contatos (nunca para o grupo). Fica no Registro de alterações como "Claude".
+  const CLAUDE_ACOES = new Set(['/integracoes/cplug/caixa', '/integracoes/cplug/caixa/procurar', '/integracoes/cplug/testar',
+    '/lojas/caixas/buscar', '/integracoes/whatsapp/caixa/enviar']);
+  function claudeKeyOk(req) {
+    const want = process.env.CLAUDE_API_KEY || '';
+    const got = req.get('x-api-key') || '';
+    if (want.length < 32 || !got) return false;
+    const a = Buffer.from(String(got)); const b = Buffer.from(want);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
   function requireAdmin(req, res, next) {
+    if (req.get('x-api-key')) {
+      if (!claudeKeyOk(req)) return res.status(401).json({ error: 'Chave inválida.' });
+      const okAction = req.method === 'POST' && CLAUDE_ACOES.has(req.path)
+        && !(req.path === '/integracoes/whatsapp/caixa/enviar' && req.body?.para === 'grupo');
+      if (req.method !== 'GET' && !okAction) return res.status(403).json({ error: 'O acesso do Claude só lê dados e roda as ações combinadas com o dono.' });
+      req.admin = { id: null, name: 'Claude', email: null, role: 'master', location_id: null, can_delete_orders: 0, location_name: null, via_api: true };
+      return next();
+    }
     const id = sessions.userId(req, 'admin');
     const admin = id && db.prepare(`SELECT a.id, a.name, a.email, a.role, a.location_id, a.can_delete_orders, l.name AS location_name
       FROM admins a LEFT JOIN locations l ON l.id = a.location_id WHERE a.id = ? AND a.active = 1`).get(id);

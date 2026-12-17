@@ -254,3 +254,27 @@ test('painel v2: destinos, estorno, custo inicial, imagens, catálogo e relatór
   assert.equal(opts2.locations.length, 3);
   assert.ok(opts2.reasons.some((r) => r.name === 'Queda de energia' && r.requires_note));
 });
+
+test('acesso do Claude por chave: lê, roda só as ações combinadas e nunca grava nem manda ao grupo', async (t) => {
+  const db = openDatabase(':memory:');
+  const KEY = 'k'.repeat(40);
+  const old = process.env.CLAUDE_API_KEY;
+  process.env.CLAUDE_API_KEY = KEY;
+  t.after(() => { if (old === undefined) delete process.env.CLAUDE_API_KEY; else process.env.CLAUDE_API_KEY = old; });
+  const server = createApp(db).listen(0);
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (method, path, key, body) => {
+    const res = await fetch(base + path, { method, headers: { ...(key ? { 'X-API-Key': key } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    return res.status;
+  };
+  assert.equal(await call('GET', '/api/admin/produtos'), 401, 'sem chave = sem acesso');
+  assert.equal(await call('GET', '/api/admin/produtos', 'errada'), 401);
+  assert.equal(await call('GET', '/api/admin/produtos', KEY), 200, 'lê com a chave');
+  assert.equal(await call('POST', '/api/admin/produtos', KEY, { name: 'X' }), 403, 'não grava');
+  assert.equal(await call('DELETE', '/api/admin/pedidos/1', KEY), 403, 'não apaga');
+  assert.equal(await call('POST', '/api/admin/integracoes/whatsapp/caixa/enviar', KEY, { para: 'grupo' }), 403, 'não manda ao grupo');
+  assert.notEqual(await call('POST', '/api/admin/integracoes/cplug/caixa/procurar', KEY, {}), 403, 'roda o robô de consulta');
+  process.env.CLAUDE_API_KEY = 'curta';
+  assert.equal(await call('GET', '/api/admin/produtos', 'curta'), 401, 'chave curta não vale');
+});

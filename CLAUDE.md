@@ -13,7 +13,7 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
 - Variáveis no Render (o usuário cadastra; nunca pedir no chat): `CPLUG_EMPRESA/USUARIO/SENHA`,
   `REDE_CLIENT_ID/SECRET`, `REDE_USUARIO/SENHA` (produção), `ITAU_CLIENT_ID/SECRET`, `ITAU_CONTAS`
   (agência/conta-dígito) + Secret Files `itau.crt`/`itau.key`, `SANTANDER_CLIENT_ID/SECRET/AMBIENTE/CERT_PFX/CERT_SENHA/CONTAS`
-  (mesmos nomes da consultoria), `REDE_AMBIENTE` (sandbox|producao), `REDE_PVS`, `ADMIN_EMAIL/PASSWORD` (apagar depois de usar),
+  (mesmos nomes da consultoria), `REDE_AMBIENTE` (sandbox|producao), `REDE_PVS`, `ADMIN_EMAIL/PASSWORD` (apagar depois de usar), `CLAUDE_API_KEY` (acesso do Claude, só leitura + ações combinadas),
   `GETNET_SFTP_HOST/PORTA/USUARIO/SENHA/PASTA` (ou `GETNET_SFTP_CHAVE` + `GETNET_SFTP_FRASE`): diretório do Extrato Eletrônico;
   2º login da Getnet: `GETNET_2_SFTP_USUARIO/SENHA` (HOST/PORTA/PASTA herdam da 1ª se não informados).
 
@@ -235,7 +235,7 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     fluxo-de-caixa, extratos, self-service, relatorios/vendas; envia formulário de /relatorios/ com o dia; segue listas ajax
     (DataTables) e links de caixa/abertura/log (1 nível); procura abertura/suprimento/reforço/troco/sangria. Roda em SEGUNDO PLANO
     (GET mostra o andamento) e a tela mostra o RESUMO pronto (`cplug.summarizeSearch`: conclusão + lançamentos achados + trechos),
-    sem baixar arquivo (pedido do dono: "você busca tudo e gera o resumo"). Acesso direto do Claude ao sistema: NÃO (bloqueado). Aguardando o resultado.
+    sem baixar arquivo (pedido do dono: "você busca tudo e gera o resumo"). Acesso do Claude ao sistema (AUTORIZADO pelo dono em 17/12): cabeçalho X-API-Key = variável CLAUDE_API_KEY do Render (≥ 32 caracteres; a mesma chave fica como segredo de rede do ambiente do Claude, que nunca a vê). Lê tudo (GET) e só roda os POST de CLAUDE_ACOES em app.js (ler caixa do CPlug, procurar o reforço, testar CPlug, buscar dias de caixa, relatório de caixa no WhatsApp — nunca ao grupo); não grava, não apaga, não mexe em números contábeis; registro de alterações com o nome "Claude". Aguardando o resultado.
     17/12: PDF "Rotina do caixa - Oggi Sorvetes" (5 etapas + folha do mês + livro do cofre + contagem por cédula; troco fixo e
     limite de sangria em branco, falta o dono dizer). Manual do CPlug (só pelos resumos da busca; o site é bloqueado aqui):
     Configurações do PDV → Fechamento tem modelo VALOR FIXO (fecha transferindo o excedente e a próxima abertura já começa
