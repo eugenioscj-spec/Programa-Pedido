@@ -227,53 +227,155 @@ function createRelatorioSocios(db, { analytics = null, conciliacao = null } = {}
     return L.join('\n');
   }
 
-  // Mesmo relatório do caixa em forma de TABELA (para a imagem do WhatsApp).
+  // Análise do caixa de uma loja num dia, em blocos (para a imagem do WhatsApp):
+  // linha do tempo (abriu, fechou, tempo, reabertura, ficou aberto), dinheiro de cada caixa (com o Caixa e cofre: saldo
+  // inicial, vendas em dinheiro, sangrias, esperado, contado, diferença, saldo final) e "está tudo batendo?".
   function cashSpec(date, locationId, { live = null, now = null } = {}) {
     const r = cashDay(date, locationId, { live });
-    const hm = (t) => (t ? String(t).slice(0, 5) : '');
     const partial = !!live;
+    const hm = (t) => (t ? String(t).slice(0, 5) : '');
+    const secs = (t) => { const [h, m, s] = String(t || '0:0:0').split(':').map(Number); return h * 3600 + m * 60 + (s || 0); };
+    const dur = (s) => { s = Math.max(0, Math.round(s / 60)); const h = Math.floor(s / 60); const m = s % 60; return h ? `${h}h${String(m).padStart(2, '0')}` : `${m} min`; };
+    const signed = (d) => (d === 0 ? 'R$ 0,00' : `${d > 0 ? '+' : '−'} ${money(Math.abs(d))}`);
     const title = `Caixa · ${r.loja.name}`;
     const wd = weekday(date);
     const subtitle = partial ? `Hoje, ${wd} ${dm(date)} · parcial${now ? ` às ${now}` : ''}` : `${wd.charAt(0).toUpperCase()}${wd.slice(1)}, ${dm(date)}/${date.slice(0, 4)}`;
-    const columns = [{ label: 'Operador' }, { label: 'Horário', align: 'center' }, { label: 'Esperado', align: 'right' }, { label: 'Contado', align: 'right' }, { label: 'Diferença', align: 'right' }];
     if (!r.found) {
-      return { title, subtitle, columns, rows: [], result: { tone: 'warn', text: partial ? `Não consegui ler o caixa no CPlug${r.problems ? ` (${r.problems})` : ''}.` : 'O fechamento de caixa deste dia ainda não foi lido do CPlug.' } };
+      const msg = partial ? `Não consegui ler o caixa no CPlug${r.problems ? ` (${r.problems})` : ''}.` : 'O fechamento de caixa deste dia ainda não foi lido do CPlug.';
+      return { title, subtitle, blocks: [], result: { tone: 'warn', text: msg }, caption: `${title} · ${subtitle}` };
     }
-    const info = [];
-    if (r.sales !== null) { info.push([partial ? 'Vendas até agora' : 'Vendas do dia', money(r.sales)]); info.push(['Em dinheiro', money(r.pay.dinheiro)]); }
-    const rows = []; const alerts = []; let exp = 0; let cnt = 0; let total = 0; let closed = 0;
-    const signed = (d) => (d === 0 ? 'R$ 0,00' : `${d > 0 ? '+' : '−'} ${money(Math.abs(d))}`);
-    for (const x of r.sessions) {
-      const op = x.operator || 'Sem operador';
-      if (!x.closed_at) {
-        if (partial) rows.push({ cells: [op, `${hm(x.opened_at)} – aberto`, money(x.cash_registered_cents), '—', 'em aberto'], tones: [null, null, null, 'muted', 'muted'] });
-        else { rows.push({ cells: [op, `${hm(x.opened_at)} – ?`, '—', '—', 'sem fechamento'], tones: [null, null, null, null, 'bad'] }); alerts.push(`${op} não fechou o caixa`); }
-        continue;
+    const nowSecs = now ? secs(`${now}:00`) : null;
+    const ses = [...r.sessions].sort((a, b) => secs(a.opened_at) - secs(b.opened_at)).map((x) => ({ ...x }));
+    const tol = r.tolerance;
+    const checks = [];
+    const add = (tone, text) => checks.push({ tone, text });
+
+    // ---- linha do tempo ----
+    const last = {};
+    for (const x of ses) {
+      const o = x.operator || 'Sem operador';
+      const noCash = !x.cash_registered_cents && !x.cash_informed_cents;
+      if (x.closed_at) {
+        let d = secs(x.closed_at) - secs(x.opened_at); if (d < 0) d += 86400;
+        x.time = dur(d);
+        x.status = noCash && d < 3600 ? ['venda avulsa (sem dinheiro)', 'muted'] : ['fechado', 'ok'];
+      } else if (partial) {
+        x.time = nowSecs !== null ? dur(nowSecs - secs(x.opened_at)) : '—';
+        x.status = ['aberto agora', 'info'];
+      } else { x.time = '—'; x.status = ['ficou aberto', 'bad']; }
+      const prev = last[o];
+      if (prev && prev.closed_at) {
+        const gap = secs(x.opened_at) - secs(prev.closed_at);
+        if (gap >= 0 && gap <= 300) {
+          const re = `reabriu ${gap < 60 ? `${gap} s` : `${Math.round(gap / 60)} min`} após fechar`;
+          x.status = x.status[0] === 'ficou aberto' ? [`${re} e ficou aberto`, 'bad'] : x.status[0] === 'aberto agora' ? [`${re}, aberto agora`, 'warn'] : [re, 'warn'];
+          x.reopen = gap;
+        }
       }
-      closed += 1;
-      const diff = x.cash_diff_cents || 0;
-      exp += x.cash_registered_cents || 0; cnt += x.cash_informed_cents || 0; total += diff;
-      const ok = Math.abs(diff) <= r.tolerance;
-      rows.push({ cells: [op, `${hm(x.opened_at)} – ${hm(x.closed_at)}`, money(x.cash_registered_cents), money(x.cash_informed_cents), diff === 0 ? 'bateu' : signed(diff)],
-        tones: [null, null, null, null, diff === 0 ? 'ok' : ok ? 'ok' : 'warn'] });
-      if (!ok) alerts.push(`${op}: ${diff > 0 ? 'sobra' : 'falta'} de ${money(Math.abs(diff))}`);
-      if (x.other_diff) alerts.push(`${op}: diferença de ${money(Math.abs(x.other_diff))} em cartão/Pix`);
+      last[o] = x;
     }
-    if (r.problems) alerts.push('problema na leitura do relatório do CPlug');
-    const totalRow = closed > 1 ? { cells: ['Total', '', money(exp), money(cnt), total === 0 ? 'bateu' : signed(total)], tones: [null, null, null, null, Math.abs(total) <= r.tolerance ? 'ok' : 'warn'] } : null;
+    const timeline = { type: 'table', title: 'Linha do tempo', columns: [{ label: 'Operador' }, { label: 'Abriu', align: 'center' }, { label: 'Fechou', align: 'center' }, { label: 'Tempo', align: 'center' }, { label: 'Situação' }],
+      rows: ses.map((x) => ({ cells: [x.operator || 'Sem operador', hm(x.opened_at), x.closed_at ? hm(x.closed_at) : '—', x.time, x.status[0]], tones: [null, null, null, null, x.status[1]] })) };
+    if (!ses.length) timeline.rows.push({ cells: ['Nenhum caixa aberto', '', '', '', ''], tones: [] });
+    // dois caixas ao mesmo tempo: só informação
+    const overlaps = [];
+    for (let i = 0; i < ses.length; i += 1) for (let j = i + 1; j < ses.length; j += 1) {
+      const a = ses[i]; const b = ses[j];
+      if ((a.operator || '') === (b.operator || '')) continue;
+      const aEnd = a.closed_at ? secs(a.closed_at) : 86400;
+      if (secs(b.opened_at) < aEnd) overlaps.push([a.operator, b.operator].sort().join(' e '));
+    }
+    if (overlaps.length) timeline.note = `Dois caixas abertos ao mesmo tempo: ${[...new Set(overlaps)].join('; ')} (normal em dia movimentado).`;
+
+    // ---- dinheiro de cada caixa ----
+    const closed = ses.filter((x) => x.closed_at);
+    let ctl = null;
+    if (!partial) {
+      try {
+        const rep = require('./cash-control').createCashControl(db).report({ locationId: r.loja.location_id, from: date, to: date });
+        ctl = rep.started && rep.started <= date ? rep.days.find((d) => d.date === date) || null : null;
+      } catch { ctl = null; }
+    }
+    let money_ = null;
+    const totalDiff = closed.reduce((a, x) => a + (x.cash_diff_cents || 0), 0);
+    if (ctl && ctl.caixas.some((c) => c.esperado !== null || c.inicial)) {
+      const rows = ctl.caixas.filter((c) => c.esperado !== null || c.inicial || c.final).map((c) => ({
+        cells: [`${c.name}${c.operator ? ` (${c.operator.replace(/^Operador\s*/i, 'Op. ')})` : ''}`, money(c.inicial + c.reforcos), c.vendas === null ? '—' : c.vendas < 0 ? 'não confere' : money(c.vendas),
+          money(c.sangrias), c.esperado === null ? '—' : money(c.esperado), c.contado === null ? '—' : money(c.contado),
+          c.diferenca === null ? '—' : c.diferenca === 0 ? 'bateu' : signed(c.diferenca), money(c.final)],
+        tones: [null, null, c.vendas !== null && c.vendas < 0 ? 'bad' : null, null, null, null, c.diferenca === null ? null : Math.abs(c.diferenca) <= tol ? 'ok' : 'warn', null] }));
+      const cf = ctl.cofre;
+      if (cf) rows.push({ cells: ['Cofre', money(cf.inicial), '—', `+ ${money(cf.sangrias + cf.recolhido)}`, '—', '—', '—', money(cf.final)], tones: [] });
+      money_ = { type: 'table', title: 'Dinheiro', columns: [{ label: 'Onde' }, { label: 'Inicial', align: 'right' }, { label: '+ Vendas', align: 'right' }, { label: '− Sangrias', align: 'right' },
+        { label: '= Esperado', align: 'right' }, { label: 'Contado', align: 'right' }, { label: 'Diferença', align: 'right' }, { label: 'Saldo final', align: 'right' }], rows,
+        note: 'Inicial = saldo inicial + reforço. Vendas = esperado do CPlug − inicial + sangrias. Saldo final = contado − recolhido ao cofre. No cofre, "sangrias" = tudo o que entrou dos caixas.' };
+    } else if (ses.some((x) => x.cash_registered_cents || x.cash_informed_cents)) {
+      const rows = ses.filter((x) => x.cash_registered_cents || x.cash_informed_cents).map((x) => {
+        const d = x.cash_diff_cents;
+        return { cells: [`${x.operator || 'Sem operador'} (${hm(x.opened_at)})`, money(x.cash_registered_cents), x.closed_at ? money(x.cash_informed_cents) : '—',
+          !x.closed_at ? (partial ? 'em aberto' : 'sem fechamento') : d === 0 ? 'bateu' : signed(d || 0)],
+          tones: [null, null, null, !x.closed_at ? (partial ? 'muted' : 'bad') : Math.abs(d || 0) <= tol ? 'ok' : 'warn'] };
+      });
+      const tot = closed.length > 1 ? { cells: ['Total', money(closed.reduce((a, x) => a + (x.cash_registered_cents || 0), 0)), money(closed.reduce((a, x) => a + (x.cash_informed_cents || 0), 0)), totalDiff === 0 ? 'bateu' : signed(totalDiff)],
+        tones: [null, null, null, Math.abs(totalDiff) <= tol ? 'ok' : 'warn'] } : null;
+      money_ = { type: 'table', title: 'Dinheiro no caixa', columns: [{ label: 'Operador' }, { label: 'Esperado', align: 'right' }, { label: 'Contado', align: 'right' }, { label: 'Diferença', align: 'right' }], rows, total: tot,
+        note: 'Esperado = o que o CPlug calcula na gaveta (troco inicial + vendas em dinheiro − sangrias). O CPlug não separa essas três partes: lance o saldo inicial e as sangrias em Lojas → Caixa e cofre para ver cada uma.' };
+    }
+
+    // ---- está tudo batendo? ----
+    if (closed.length) {
+      const over = closed.filter((x) => Math.abs(x.cash_diff_cents || 0) > tol);
+      if (!over.length) add('ok', `Dinheiro contado × esperado: ${totalDiff === 0 ? 'bateu' : `${totalDiff > 0 ? 'sobra' : 'falta'} de ${money(Math.abs(totalDiff))}, dentro da tolerância de ${money(tol)}`}.`);
+      for (const x of over) add('warn', `${x.operator} (${hm(x.opened_at)}): ${x.cash_diff_cents > 0 ? 'sobra' : 'falta'} de ${money(Math.abs(x.cash_diff_cents))} no dinheiro.`);
+      // cartão e Pix: o que o operador informou × o que o CPlug registrou
+      const M = [['debito', 'débito'], ['credito', 'crédito'], ['outros', 'Pix'], ['voucher', 'voucher']];
+      const bad = [];
+      for (const x of closed) for (const [k, n] of M) {
+        const d = ((x.rows.informado || {})[k] || 0) - ((x.rows.registrado || {})[k] || 0);
+        if (d) bad.push(`${x.operator}: ${n} ${signed(d)}`);
+      }
+      if (bad.length) add('warn', `Cartão/Pix informado diferente do registrado: ${bad.join('; ')}.`);
+      else add('ok', 'Cartão e Pix: o que os operadores informaram bate com o que o CPlug registrou.');
+      // cartão e Pix dos caixas × vendas do dia por forma
+      if (!partial && r.sales !== null) {
+        const reg = (k) => ses.reduce((a, x) => a + ((x.rows.registrado || {})[k] || 0), 0);
+        const pairs = [['débito', reg('debito'), r.pay.debito], ['crédito', reg('credito'), r.pay.credito], ['Pix', reg('outros'), r.pay.pix]];
+        const off = pairs.filter(([, a, b]) => a !== b);
+        if (off.length) add('warn', `Caixas × vendas do dia não batem em ${off.map(([n, a, b]) => `${n} (caixas ${money(a)}, vendas ${money(b)})`).join('; ')}: pode ter venda fora de um caixa aberto.`);
+        else add('ok', `Débito, crédito e Pix dos caixas = vendas do dia (${money(r.pay.debito + r.pay.credito + r.pay.pix)}).`);
+      }
+    }
+    if (ctl && ctl.cash_sales_calc !== undefined && ctl.caixas.some((c) => c.vendas !== null)) {
+      if (ctl.cash_sales !== null && ctl.cash_sales_calc === ctl.cash_sales) add('ok', `Vendas em dinheiro pelos caixas (${money(ctl.cash_sales_calc)}) = vendas em dinheiro do CPlug.`);
+      else if (ctl.cash_sales !== null) add('warn', `Vendas em dinheiro pelos caixas ${money(ctl.cash_sales_calc)} × CPlug ${money(ctl.cash_sales)}: confira o saldo inicial, os reforços e as sangrias lançados.`);
+      const sang = ctl.caixas.reduce((a, c) => a + c.sangrias + c.recolhido, 0);
+      add('info', sang ? `Sangrias e recolhimentos ao cofre no dia: ${money(sang)}.` : 'Nenhuma sangria lançada no dia.');
+      for (const a of ctl.alerts.filter((t) => /não está ligado|negativo|cofre/i.test(t))) add('warn', a);
+    } else if (!partial && closed.length) add('info', 'Saldo inicial e sangrias não lançados em Lojas → Caixa e cofre: não dá para separar troco, vendas em dinheiro e sangrias.');
+    for (const x of ses.filter((s) => !s.closed_at && !partial)) add('bad', `${x.operator} abriu às ${hm(x.opened_at)} e não fechou o caixa.`);
+    for (const x of ses.filter((s) => s.reopen !== undefined)) add('warn', `${x.operator} fechou e reabriu o caixa ${x.reopen < 60 ? `${x.reopen} s` : `${Math.round(x.reopen / 60)} min`} depois (${hm(x.opened_at)}): recontagem ou erro no fechamento?`);
+    const canc = ses.reduce((a, x) => a + ((x.rows.cancelado || {}).total || 0), 0);
+    if (canc) add('info', `Cancelamentos no dia: ${money(canc)}.`);
+    if (r.problems) add('warn', `Problema na leitura do relatório do CPlug: ${r.problems}`);
+
+    // ---- topo e resultado ----
+    const counted = closed.reduce((a, x) => a + (x.cash_informed_cents || 0), 0);
+    const info = [];
+    if (r.sales !== null) { info.push([partial ? 'Vendas até agora' : 'Vendas do dia', money(r.sales)]); info.push(['Vendas em dinheiro', money(r.pay.dinheiro)]); }
+    if (closed.length) { info.push(['Dinheiro contado', money(counted)]); info.push(['Diferença', totalDiff === 0 ? 'bateu' : signed(totalDiff), Math.abs(totalDiff) <= tol ? 'ok' : 'warn']); }
+    const warns = checks.filter((c) => c.tone === 'warn' || c.tone === 'bad').length;
     let result;
-    if (partial && !closed) result = { tone: null, text: r.sessions.length ? 'Caixa ainda aberto: a conferência sai depois do fechamento.' : 'Nenhum caixa aberto ainda.' };
-    else {
-      const res = total === 0 ? 'o dinheiro bateu' : `${total > 0 ? 'sobra' : 'falta'} de ${money(Math.abs(total))}`;
-      result = alerts.length ? { tone: 'warn', text: `Atenção: ${alerts.join(' · ')}` } : { tone: 'ok', text: `Tudo certo: ${res}${total && Math.abs(total) <= r.tolerance ? ' (dentro da tolerância)' : ''}.` };
-    }
-    const notes = [`Esperado = dinheiro que o CPlug calcula no caixa (troco inicial + vendas em dinheiro − sangrias). Tolerância: ${money(r.tolerance)}.`];
-    const caption = `${title} · ${subtitle}${result.tone === 'warn' ? ' · ⚠️ atenção' : result.tone === 'ok' ? ' · ✅ ok' : ''}`;
-    return { title, subtitle, info, columns, rows, total: totalRow, result, notes, caption };
+    if (partial && !closed.length) result = { tone: null, text: ses.length ? 'Caixa ainda aberto: a conferência completa sai depois do fechamento.' : 'Nenhum caixa aberto ainda.' };
+    else result = warns ? { tone: 'warn', text: `${warns} ponto(s) de atenção, veja acima.` } : { tone: 'ok', text: 'Tudo batendo.' };
+    const order = { bad: 0, warn: 1, ok: 2, info: 3 };
+    checks.sort((a, b) => order[a.tone] - order[b.tone]); // problemas primeiro (sort estável mantém a ordem dentro de cada tom)
+    const blocks = [timeline]; if (money_) blocks.push(money_); if (checks.length) blocks.push({ type: 'checks', title: 'Está tudo batendo?', items: checks });
+    const caption = `${title} · ${subtitle}${result.tone === 'warn' ? ` · ⚠️ ${warns} ponto(s) de atenção` : result.tone === 'ok' ? ' · ✅ tudo batendo' : ''}`;
+    return { title, subtitle, info, blocks, result, notes: [`Tolerância de diferença no dinheiro: ${money(tol)}.`], caption };
   }
   function cashImage(date, locationId, opts = {}) {
     const spec = cashSpec(date, locationId, opts);
-    return { png: require('./relatorio-imagem').renderTable(spec), caption: spec.caption || spec.title, spec };
+    return { png: require('./relatorio-imagem').renderReport(spec), caption: spec.caption || spec.title, spec };
   }
 
   return { daily, dailyText, weekly, weeklyText, cashDay, cashText, cashSpec, cashImage };

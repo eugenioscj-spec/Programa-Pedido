@@ -210,6 +210,15 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     pacote @napi-rs/canvas, fontes Inter em assets/fonts; `relatorioSocios.cashSpec/cashImage`: Operador | Horário | Esperado |
     Contado | Diferença, total, faixa de resultado verde/laranja, nota da tolerância) com legenda curta; prévia na tela é a imagem.
     `formato: 'texto'` no envio ainda manda o texto. A leitura ao vivo de hoje vale 5 min (prévia e envio usam a mesma).
+    17/12 (pedido do dono: entender aberturas/fechamentos, saldo final, sangrias, venda em dinheiro e se tudo bate): a imagem
+    virou ANÁLISE em blocos (`relatorio-imagem.renderReport`: destaques + tabelas + lista com bolinhas coloridas, sem emoji):
+    destaques (vendas do dia, em dinheiro, dinheiro contado, diferença); "Linha do tempo" (operador, abriu, fechou, tempo,
+    situação: fechado / ficou aberto / reabriu N s após fechar (≤ 5 min, mesmo operador) / venda avulsa sem dinheiro <1 h /
+    aberto agora; nota de dois caixas ao mesmo tempo = normal); "Dinheiro" com o Caixa e cofre lançado (inicial+reforço,
+    + vendas, − sangrias, = esperado, contado, diferença, saldo final; linha do cofre) ou, sem lançamentos, esperado × contado
+    por sessão; "Está tudo batendo?" (problemas primeiro): dinheiro × tolerância, cartão/Pix informado × registrado, cartão/Pix
+    dos caixas × vendas do dia por forma (venda fora de caixa), vendas em dinheiro do controle × CPlug, sangrias do dia,
+    caixa sem fechamento, reabertura, cancelamentos, problemas de leitura. Legenda: "N ponto(s) de atenção" ou "tudo batendo".
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e
     alertas, relatório automático de segunda-feira, cópia de segurança fora do Render, feriados no "dia útil".
