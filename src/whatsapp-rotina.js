@@ -17,9 +17,9 @@ function createWhatsAppRotina(db, { wa, relatorio }) {
       .run(kind, ref || null, target?.jid || '', target?.name || null, status, text || null, error || null, user || null);
   }
 
-  async function send({ kind, ref, text, to = 'grupo', number = null, user = null }) {
+  async function send({ kind, ref, text, image = null, to = 'grupo', number = null, user = null }) {
     try {
-      const target = await wa.send(text, { to, number });
+      const target = await wa.send(text, { to, number, image });
       log({ kind, ref, target, status: 'enviado', text, user });
       return { ok: true, to: target.name };
     } catch (e) {

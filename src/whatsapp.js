@@ -159,7 +159,7 @@ function createWhatsApp(db, { authDir = defaultAuthDir(db), loadLib = () => impo
 
   // Envia texto. to = 'grupo' (o grupo escolhido), 'eu' (o próprio número, para teste) ou 'contato' (number = um dos
   // contatos cadastrados). Nunca para outro destino.
-  async function send(text, { to = 'grupo', number = null } = {}) {
+  async function send(text, { to = 'grupo', number = null, image = null } = {}) {
     const s = requireOpen();
     let jid; let name;
     if (to === 'eu') {
@@ -179,7 +179,8 @@ function createWhatsApp(db, { authDir = defaultAuthDir(db), loadLib = () => impo
       if (!t.id) throw new Error('Escolha o grupo dos sócios em Integrações → WhatsApp.');
       jid = t.id; name = t.name;
     }
-    await s.sendMessage(jid, { text: String(text) });
+    // com imagem: a imagem vai com o texto como legenda
+    await s.sendMessage(jid, image ? { image: Buffer.from(image), caption: String(text || '') } : { text: String(text) });
     return { jid, name };
   }
 

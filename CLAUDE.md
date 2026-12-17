@@ -206,6 +206,10 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     caixa de 16/12 da Loja 2 para o celular dele (ele cadastra o número na tela). QR Code conectado pelo dono em 17/12.
     HOJE = prévia (`sync.peekCash`: lê o caixa ao vivo sem guardar + atualiza as vendas do dia); caixa aberto mostra o dinheiro
     registrado até agora; a conferência sai depois do fechamento (o definitivo é gravado na madrugada).
+    17/12 (pedido do dono: o texto ficava torto): o relatório de caixa vai como IMAGEM com tabela (`src/relatorio-imagem.js`,
+    pacote @napi-rs/canvas, fontes Inter em assets/fonts; `relatorioSocios.cashSpec/cashImage`: Operador | Horário | Esperado |
+    Contado | Diferença, total, faixa de resultado verde/laranja, nota da tolerância) com legenda curta; prévia na tela é a imagem.
+    `formato: 'texto'` no envio ainda manda o texto. A leitura ao vivo de hoje vale 5 min (prévia e envio usam a mesma).
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e
     alertas, relatório automático de segunda-feira, cópia de segurança fora do Render, feriados no "dia útil".

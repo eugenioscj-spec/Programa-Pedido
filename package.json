@@ -19,6 +19,7 @@
   },
   "license": "UNLICENSED",
   "dependencies": {
+    "@napi-rs/canvas": "1.2.1",
     "@whiskeysockets/baileys": "7.0.2",
     "better-sqlite3": "^12.11.1",
     "exceljs": "^4.4.0",

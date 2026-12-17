@@ -227,7 +227,56 @@ function createRelatorioSocios(db, { analytics = null, conciliacao = null } = {}
     return L.join('\n');
   }
 
-  return { daily, dailyText, weekly, weeklyText, cashDay, cashText };
+  // Mesmo relatório do caixa em forma de TABELA (para a imagem do WhatsApp).
+  function cashSpec(date, locationId, { live = null, now = null } = {}) {
+    const r = cashDay(date, locationId, { live });
+    const hm = (t) => (t ? String(t).slice(0, 5) : '');
+    const partial = !!live;
+    const title = `Caixa · ${r.loja.name}`;
+    const wd = weekday(date);
+    const subtitle = partial ? `Hoje, ${wd} ${dm(date)} · parcial${now ? ` às ${now}` : ''}` : `${wd.charAt(0).toUpperCase()}${wd.slice(1)}, ${dm(date)}/${date.slice(0, 4)}`;
+    const columns = [{ label: 'Operador' }, { label: 'Horário', align: 'center' }, { label: 'Esperado', align: 'right' }, { label: 'Contado', align: 'right' }, { label: 'Diferença', align: 'right' }];
+    if (!r.found) {
+      return { title, subtitle, columns, rows: [], result: { tone: 'warn', text: partial ? `Não consegui ler o caixa no CPlug${r.problems ? ` (${r.problems})` : ''}.` : 'O fechamento de caixa deste dia ainda não foi lido do CPlug.' } };
+    }
+    const info = [];
+    if (r.sales !== null) { info.push([partial ? 'Vendas até agora' : 'Vendas do dia', money(r.sales)]); info.push(['Em dinheiro', money(r.pay.dinheiro)]); }
+    const rows = []; const alerts = []; let exp = 0; let cnt = 0; let total = 0; let closed = 0;
+    const signed = (d) => (d === 0 ? 'R$ 0,00' : `${d > 0 ? '+' : '−'} ${money(Math.abs(d))}`);
+    for (const x of r.sessions) {
+      const op = x.operator || 'Sem operador';
+      if (!x.closed_at) {
+        if (partial) rows.push({ cells: [op, `${hm(x.opened_at)} – aberto`, money(x.cash_registered_cents), '—', 'em aberto'], tones: [null, null, null, 'muted', 'muted'] });
+        else { rows.push({ cells: [op, `${hm(x.opened_at)} – ?`, '—', '—', 'sem fechamento'], tones: [null, null, null, null, 'bad'] }); alerts.push(`${op} não fechou o caixa`); }
+        continue;
+      }
+      closed += 1;
+      const diff = x.cash_diff_cents || 0;
+      exp += x.cash_registered_cents || 0; cnt += x.cash_informed_cents || 0; total += diff;
+      const ok = Math.abs(diff) <= r.tolerance;
+      rows.push({ cells: [op, `${hm(x.opened_at)} – ${hm(x.closed_at)}`, money(x.cash_registered_cents), money(x.cash_informed_cents), diff === 0 ? 'bateu' : signed(diff)],
+        tones: [null, null, null, null, diff === 0 ? 'ok' : ok ? 'ok' : 'warn'] });
+      if (!ok) alerts.push(`${op}: ${diff > 0 ? 'sobra' : 'falta'} de ${money(Math.abs(diff))}`);
+      if (x.other_diff) alerts.push(`${op}: diferença de ${money(Math.abs(x.other_diff))} em cartão/Pix`);
+    }
+    if (r.problems) alerts.push('problema na leitura do relatório do CPlug');
+    const totalRow = closed > 1 ? { cells: ['Total', '', money(exp), money(cnt), total === 0 ? 'bateu' : signed(total)], tones: [null, null, null, null, Math.abs(total) <= r.tolerance ? 'ok' : 'warn'] } : null;
+    let result;
+    if (partial && !closed) result = { tone: null, text: r.sessions.length ? 'Caixa ainda aberto: a conferência sai depois do fechamento.' : 'Nenhum caixa aberto ainda.' };
+    else {
+      const res = total === 0 ? 'o dinheiro bateu' : `${total > 0 ? 'sobra' : 'falta'} de ${money(Math.abs(total))}`;
+      result = alerts.length ? { tone: 'warn', text: `Atenção: ${alerts.join(' · ')}` } : { tone: 'ok', text: `Tudo certo: ${res}${total && Math.abs(total) <= r.tolerance ? ' (dentro da tolerância)' : ''}.` };
+    }
+    const notes = [`Esperado = dinheiro que o CPlug calcula no caixa (troco inicial + vendas em dinheiro − sangrias). Tolerância: ${money(r.tolerance)}.`];
+    const caption = `${title} · ${subtitle}${result.tone === 'warn' ? ' · ⚠️ atenção' : result.tone === 'ok' ? ' · ✅ ok' : ''}`;
+    return { title, subtitle, info, columns, rows, total: totalRow, result, notes, caption };
+  }
+  function cashImage(date, locationId, opts = {}) {
+    const spec = cashSpec(date, locationId, opts);
+    return { png: require('./relatorio-imagem').renderTable(spec), caption: spec.caption || spec.title, spec };
+  }
+
+  return { daily, dailyText, weekly, weeklyText, cashDay, cashText, cashSpec, cashImage };
 }
 
 module.exports = { createRelatorioSocios, money };

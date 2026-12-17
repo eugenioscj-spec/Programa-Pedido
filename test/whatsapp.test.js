@@ -26,7 +26,7 @@ function fakeLib() {
     makeWASocket(opts) {
       const s = {
         ev: new EventEmitter(), user: null, opts,
-        async sendMessage(jid, m) { sent.push({ jid, text: m.text }); },
+        async sendMessage(jid, m) { sent.push(m.image ? { jid, caption: m.caption, image: m.image } : { jid, text: m.text }); },
         async groupFetchAllParticipating() { return { 'g1@g.us': { id: 'g1@g.us', subject: 'Sócios Oggi', participants: [1, 2, 3] }, 'g2@g.us': { id: 'g2@g.us', subject: 'Família', participants: [1] } }; },
         async logout() { s.loggedOut = true; }, end() {},
       };
@@ -272,4 +272,33 @@ test('caixa de hoje (prévia ao vivo, não guarda): caixa aberto mostra o dinhei
   assert.equal(db.prepare('SELECT COUNT(*) n FROM cplug_cash_days').get().n, 0, 'não guarda');
   live.stores[0].cash.sessions.push({ operator: 'Operador 2', opened_at: '09:00:00', closed_at: '14:00:00', rows: rows(10000, 9900) });
   assert.match(rel.cashText('2026-12-17', loja2, { live }), /\*Operador 2\* · 09:00 às 14:00\nDinheiro: esperado R\$ 100,00 · contado R\$ 99,00\n✅ falta R\$ 1,00 \(dentro da tolerância\)/);
+});
+
+test('relatório de caixa em imagem (tabela PNG) e envio da imagem com legenda', async () => {
+  const { db, st2 } = salesDb();
+  const loja2 = db.prepare("SELECT id FROM locations WHERE name LIKE 'Loja 2%'").get().id;
+  db.prepare("INSERT INTO cplug_cash_days (store_id, date, openings) VALUES (?, '2026-12-16', 2)").run(st2);
+  const ses = db.prepare(`INSERT INTO cplug_cash_sessions (store_id, date, seq, operator, opened_at, closed_at, cash_informed_cents, cash_registered_cents, cash_diff_cents, total_diff_cents, rows_json)
+    VALUES (?, '2026-12-16', ?, ?, ?, ?, ?, ?, ?, ?, '{}')`);
+  ses.run(st2, 1, 'Operador 1', '11:13:00', '20:15:00', 30203, 30000, 203, 203);
+  ses.run(st2, 2, 'Operador 2', '09:00:00', '15:00:00', 10050, 10000, 50, 50);
+  const rel = createRelatorioSocios(db);
+  const spec = rel.cashSpec('2026-12-16', loja2);
+  assert.equal(spec.rows.length, 2);
+  assert.deepEqual(spec.rows[1].cells, ['Operador 1', '11:13 – 20:15', 'R$ 300,00', 'R$ 302,03', '+ R$ 2,03'], 'na ordem de abertura');
+  assert.equal(spec.rows[1].tones[4], 'warn');
+  assert.equal(spec.rows[0].tones[4], 'ok', 'dentro da tolerância');
+  assert.deepEqual(spec.total.cells, ['Total', '', 'R$ 400,00', 'R$ 402,53', '+ R$ 2,53']);
+  assert.match(spec.result.text, /Operador 1: sobra de R\$ 2,03/);
+  const img = rel.cashImage('2026-12-16', loja2);
+  assert.equal(img.png.subarray(0, 4).toString('latin1'), '\x89PNG');
+  assert.ok(img.png.length > 10000);
+  assert.match(img.caption, /Caixa · Loja 2 · Quarta, 16\/12\/2026 · ⚠️ atenção/);
+
+  const lib = fakeLib();
+  const wa = createWhatsApp(db, { loadLib: async () => lib, authDir: path.join(tmp(), 'auth') });
+  await wa.connect(); lib.qr(); await lib.pair();
+  await wa.send(img.caption, { to: 'eu', image: img.png });
+  assert.equal(lib.sent[0].caption, img.caption);
+  assert.ok(Buffer.isBuffer(lib.sent[0].image));
 });
