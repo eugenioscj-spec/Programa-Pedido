@@ -236,6 +236,12 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     (DataTables) e links de caixa/abertura/log (1 nível); procura abertura/suprimento/reforço/troco/sangria. Roda em SEGUNDO PLANO
     (GET mostra o andamento) e a tela mostra o RESUMO pronto (`cplug.summarizeSearch`: conclusão + lançamentos achados + trechos),
     sem baixar arquivo (pedido do dono: "você busca tudo e gera o resumo"). Acesso direto do Claude ao sistema: NÃO (bloqueado). Aguardando o resultado.
+    17/12: PDF "Rotina do caixa - Oggi Sorvetes" (5 etapas + folha do mês + livro do cofre + contagem por cédula; troco fixo e
+    limite de sangria em branco, falta o dono dizer). Manual do CPlug (só pelos resumos da busca; o site é bloqueado aqui):
+    Configurações do PDV → Fechamento tem modelo VALOR FIXO (fecha transferindo o excedente e a próxima abertura já começa
+    com o fundo; dispensa sangria manual antes de fechar) ou variável; Configurações do PDV → Geral → "Sangria/Reforço de
+    Caixa" precisa estar ligado; opção "Exigir aprovação do fechamento" (gerente aprova em ERP → Ponto de Venda → Gerência);
+    o relatório de fechamento detalhado mostra valor de abertura, reforços e sangrias separados. Recomendado ao dono: valor fixo.
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e
     alertas, relatório automático de segunda-feira, cópia de segurança fora do Render, feriados no "dia útil".
