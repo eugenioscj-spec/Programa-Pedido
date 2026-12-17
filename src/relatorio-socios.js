@@ -296,30 +296,98 @@ function createRelatorioSocios(db, { analytics = null, conciliacao = null } = {}
         ctl = rep.started && rep.started <= date ? rep.days.find((d) => d.date === date) || null : null;
       } catch { ctl = null; }
     }
-    let money_ = null;
+    let money_ = null; let saldo_ = null;
     const totalDiff = closed.reduce((a, x) => a + (x.cash_diff_cents || 0), 0);
-    if (ctl && ctl.caixas.some((c) => c.esperado !== null || c.inicial)) {
-      const rows = ctl.caixas.filter((c) => c.esperado !== null || c.inicial || c.final).map((c) => ({
-        cells: [`${c.name}${c.operator ? ` (${c.operator.replace(/^Operador\s*/i, 'Op. ')})` : ''}`, money(c.inicial + c.reforcos), c.vendas === null ? '—' : c.vendas < 0 ? 'não confere' : money(c.vendas),
-          money(c.sangrias), c.esperado === null ? '—' : money(c.esperado), c.contado === null ? '—' : money(c.contado),
-          c.diferenca === null ? '—' : c.diferenca === 0 ? 'bateu' : signed(c.diferenca), money(c.final)],
-        tones: [null, null, c.vendas !== null && c.vendas < 0 ? 'bad' : null, null, null, null, c.diferenca === null ? null : Math.abs(c.diferenca) <= tol ? 'ok' : 'warn', null] }));
-      const cf = ctl.cofre;
-      if (cf) rows.push({ cells: ['Cofre', money(cf.inicial), '—', `+ ${money(cf.sangrias + cf.recolhido)}`, '—', '—', '—', money(cf.final)], tones: [] });
-      money_ = { type: 'table', title: 'Dinheiro', columns: [{ label: 'Onde' }, { label: 'Inicial', align: 'right' }, { label: '+ Vendas', align: 'right' }, { label: '− Sangrias', align: 'right' },
-        { label: '= Esperado', align: 'right' }, { label: 'Contado', align: 'right' }, { label: 'Diferença', align: 'right' }, { label: 'Saldo final', align: 'right' }], rows,
-        note: 'Inicial = saldo inicial + reforço. Vendas = esperado do CPlug − inicial + sangrias. Saldo final = contado − recolhido ao cofre. No cofre, "sangrias" = tudo o que entrou dos caixas.' };
-    } else if (ses.some((x) => x.cash_registered_cents || x.cash_informed_cents)) {
-      const rows = ses.filter((x) => x.cash_registered_cents || x.cash_informed_cents).map((x) => {
-        const d = x.cash_diff_cents;
-        return { cells: [`${x.operator || 'Sem operador'} (${hm(x.opened_at)})`, money(x.cash_registered_cents), x.closed_at ? money(x.cash_informed_cents) : '—',
-          !x.closed_at ? (partial ? 'em aberto' : 'sem fechamento') : d === 0 ? 'bateu' : signed(d || 0)],
-          tones: [null, null, null, !x.closed_at ? (partial ? 'muted' : 'bad') : Math.abs(d || 0) <= tol ? 'ok' : 'warn'] };
-      });
-      const tot = closed.length > 1 ? { cells: ['Total', money(closed.reduce((a, x) => a + (x.cash_registered_cents || 0), 0)), money(closed.reduce((a, x) => a + (x.cash_informed_cents || 0), 0)), totalDiff === 0 ? 'bateu' : signed(totalDiff)],
-        tones: [null, null, null, Math.abs(totalDiff) <= tol ? 'ok' : 'warn'] } : null;
-      money_ = { type: 'table', title: 'Dinheiro no caixa', columns: [{ label: 'Operador' }, { label: 'Esperado', align: 'right' }, { label: 'Contado', align: 'right' }, { label: 'Diferença', align: 'right' }], rows, total: tot,
-        note: 'Esperado = o que o CPlug calcula na gaveta (troco inicial + vendas em dinheiro − sangrias). O CPlug não separa essas três partes: lance o saldo inicial e as sangrias em Lojas → Caixa e cofre para ver cada uma.' };
+    const opName = (o) => o || 'Sem operador';
+    // gaveta de cada operador no dia (reabertura sem reforço = soma ao que já estava na gaveta)
+    const { drawerChain } = require('./caixa-gaveta');
+    const byOp = {};
+    for (const x of ses) (byOp[opName(x.operator)] = byOp[opName(x.operator)] || []).push(x);
+    const chains = Object.fromEntries(Object.entries(byOp).map(([o, list]) => [o, drawerChain(list, { tol })]));
+    // ontem: o que ficou na gaveta de cada operador no fim do dia (só para comparar com o reforço de hoje)
+    let yEnd = {};
+    if (!partial && r.loja.store_id) {
+      const y = T.addDays(date, -1);
+      const ys = db.prepare('SELECT operator, opened_at, closed_at, cash_registered_cents, cash_informed_cents FROM cplug_cash_sessions WHERE store_id = ? AND date = ?').all(r.loja.store_id, y);
+      const g = {}; for (const x of ys) (g[opName(x.operator)] = g[opName(x.operator)] || []).push(x);
+      yEnd = Object.fromEntries(Object.entries(g).map(([o, l]) => [o, drawerChain(l, { tol }).end]).filter(([, e]) => e));
+    }
+    const ctlCx = (o) => (ctl ? ctl.caixas.find((c) => c.operator && c.operator === o) || null : null);
+    // reforço (dinheiro que já estava na gaveta ao abrir) da 1ª sessão de cada operador:
+    // controle lançado → saldo inicial + reforço; senão, se só um operador mexeu com dinheiro, sai das vendas em dinheiro do CPlug.
+    const cashOps = Object.entries(chains).filter(([, ch]) => ch.sessions.some((x) => x.cash_registered_cents || x.cash_informed_cents));
+    const start = {};
+    for (const [o, ch] of cashOps) {
+      const c = ctlCx(o);
+      if (c && (ctl.caixas.some((k) => k.inicial || k.reforcos))) start[o] = { value: c.inicial + c.reforcos, sang: c.sangrias, src: 'controle' };
+    }
+    if (!partial && cashOps.length === 1 && !start[cashOps[0][0]] && r.sales !== null) {
+      const [o, ch] = cashOps[0];
+      if (ch.sessions.every((x) => x.closed_at)) start[o] = { value: ch.net - r.pay.dinheiro, sang: 0, src: 'calc' };
+    }
+    const anyCash = cashOps.length > 0;
+    if (anyCash) {
+      const rows = []; const gavetas = [];
+      for (const [o, ch] of cashOps) {
+        const st = start[o];
+        let first = true; let vendasOp = 0; let vendasOk = true;
+        for (const x of ch.sessions) {
+          const reg = x.cash_registered_cents; const inf = x.cash_informed_cents;
+          const isOpen = !x.closed_at;
+          let ref = null; let refTxt = '—'; let refTone = null; let v = null;
+          if (x.mode === 'inicio' && first) {
+            if (st) { ref = st.value; refTxt = `${money(ref)}${st.src === 'calc' ? ' *' : ''}`; if (ref < 0) refTone = 'bad'; }
+          } else if (x.mode === 'sem_reforco') { ref = 0; refTxt = x.carried > 0 ? 'não fez (R$ 0,00)' : 'R$ 0,00'; refTone = x.carried > 0 ? 'warn' : null; }
+          else if (x.mode === 'com_reforco') { ref = x.reforco; refTxt = `${money(ref)} (gaveta)`; }
+          const sang = x.mode === 'inicio' && first && st ? st.sang : 0;
+          if (reg != null && ref !== null) v = reg - ref + sang;
+          if (v === null) vendasOk = false; else vendasOp += v;
+          const d = isOpen ? null : (inf || 0) - (reg || 0);
+          const gav = isOpen ? null : x.gaveta_cnt;
+          rows.push({ cells: [`${o.replace(/^Operador\s*/i, 'Op. ')} · ${hm(x.opened_at)}${isOpen ? '' : `–${hm(x.closed_at)}`}`, refTxt, v === null ? '—' : v < 0 ? 'não confere' : money(v),
+            money(reg), isOpen ? (partial ? 'em aberto' : 'sem fechamento') : money(inf), d === null ? '—' : d === 0 ? 'bateu' : signed(d), gav === null ? '—' : money(gav)],
+          tones: [null, refTone, v !== null && v < 0 ? 'bad' : null, null, isOpen ? (partial ? 'muted' : 'bad') : null, d === null ? null : Math.abs(d) <= tol ? 'ok' : 'warn', null] });
+          first = false;
+        }
+        if (ch.end) gavetas.push({ o, end: ch.end, diff: ch.diff, vendas: vendasOk ? vendasOp : null, n: ch.sessions.length });
+      }
+      const sangCol = Object.values(start).some((x) => x.sang);
+      const tot = gavetas.length ? {
+        cells: ['Na gaveta no fim do dia', '', gavetas.every((g) => g.vendas !== null) ? money(gavetas.reduce((a, g) => a + g.vendas, 0)) : '—', money(gavetas.reduce((a, g) => a + g.end.cnt - g.diff, 0)),
+          money(gavetas.reduce((a, g) => a + g.end.cnt, 0)), (() => { const d = gavetas.reduce((a, g) => a + g.diff, 0); return d === 0 ? 'bateu' : signed(d); })(), money(gavetas.reduce((a, g) => a + g.end.cnt, 0))],
+        tones: [null, null, null, null, null, Math.abs(gavetas.reduce((a, g) => a + g.diff, 0)) <= tol ? 'ok' : 'warn', null] } : null;
+      const notes = ['Reforço = dinheiro que já estava na gaveta ao abrir. Soma = reforço + vendas em dinheiro' + (sangCol ? ' − sangrias' : '') + ' (o esperado do CPlug). Informado = o que o operador contou.',
+        'Reabriu sem reforço: o operador informa só o novo; na gaveta fica o fechamento anterior + o novo.'];
+      if (Object.values(start).some((x) => x.src === 'calc')) notes.push('* Reforço calculado: soma do CPlug − vendas em dinheiro do dia (sem sangria lançada). Lance o saldo inicial em Lojas → Caixa e cofre para ficar exato.');
+      money_ = { type: 'table', title: 'Dinheiro na gaveta', columns: [{ label: 'Caixa · horário' }, { label: 'Reforço', align: 'right' }, { label: '+ Vendas dinheiro', align: 'right' }, { label: '= Soma', align: 'right' },
+        { label: 'Informado', align: 'right' }, { label: 'Diferença', align: 'right' }, { label: 'Na gaveta', align: 'right' }], rows, total: tot, note: notes.join(' ') };
+      // saldo final de cada caixa (= reforço de amanhã) e cofre
+      if (ctl) {
+        const srows = ctl.caixas.filter((c) => c.contado !== null || c.inicial || c.final).map((c) => ({
+          cells: [`${c.name}${c.operator ? ` (${c.operator.replace(/^Operador\s*/i, 'Op. ')})` : ''}`, c.contado === null ? '—' : money(c.contado), c.recolhido ? `− ${money(c.recolhido)}` : 'R$ 0,00', money(c.final)],
+          tones: [null, null, null, c.final < 0 ? 'bad' : null] }));
+        const cf = ctl.cofre;
+        if (cf) {
+          const out = cf.reforcos + cf.depositos + cf.pagamentos + cf.retiradas;
+          srows.push({ cells: ['Cofre', `${money(cf.inicial)} + ${money(cf.sangrias + cf.recolhido + cf.entradas)}`, out ? `− ${money(out)}` : 'R$ 0,00', money(cf.final)], tones: [null, null, null, cf.final < 0 ? 'bad' : null] });
+        }
+        if (srows.length) saldo_ = { type: 'table', title: 'Saldo final', columns: [{ label: 'Onde' }, { label: 'Na gaveta / entrou', align: 'right' }, { label: 'Saiu (cofre, depósito)', align: 'right' }, { label: '= Saldo final', align: 'right' }], rows: srows,
+          note: 'O saldo final de cada caixa é o reforço de amanhã. No cofre: saldo anterior + sangrias e recolhimentos − reforços, depósitos e pagamentos.' };
+      }
+      // checagens da gaveta
+      for (const [o, ch] of cashOps) for (const x of ch.sessions.filter((k) => k.mode === 'sem_reforco' && k.carried > 0 && k.closed_at)) {
+        const orig = ses.find((k) => k.opened_at === x.opened_at && opName(k.operator) === o); if (orig) orig.semReforco = true;
+        add('info', `${o} reabriu às ${hm(x.opened_at)} sem fazer o reforço e informou ${money(x.cash_informed_cents)}: na gaveta ficou ${money(x.carried)} + ${money(x.cash_informed_cents || 0)} = ${money(x.gaveta_cnt)}.`);
+      }
+      for (const [o] of cashOps) {
+        const st = start[o]; const y = yEnd[o];
+        if (!st || !y || ctl) continue;
+        const d = st.value - y.cnt;
+        if (Math.abs(d) <= tol) add('ok', `${o}: reforço de hoje (${money(st.value)}) = o que ficou na gaveta ontem.`);
+        else if (d < 0) add('info', `${o}: reforço de hoje ${money(st.value)}, ontem ficaram ${money(y.cnt)} na gaveta: saíram ${money(-d)} (cofre/depósito?).`);
+        else add('warn', `${o}: reforço de hoje ${money(st.value)} é maior que o que ficou na gaveta ontem (${money(y.cnt)}): entraram ${money(d)} sem registro.`);
+      }
+      for (const [o] of cashOps) if (start[o] && start[o].value < 0) add('warn', `${o}: o reforço calculado deu negativo: falta lançar sangria ou há venda em dinheiro fora deste caixa.`);
     }
 
     // ---- está tudo batendo? ----
@@ -369,7 +437,10 @@ function createRelatorioSocios(db, { analytics = null, conciliacao = null } = {}
     else result = warns ? { tone: 'warn', text: `${warns} ponto(s) de atenção, veja acima.` } : { tone: 'ok', text: 'Tudo batendo.' };
     const order = { bad: 0, warn: 1, ok: 2, info: 3 };
     checks.sort((a, b) => order[a.tone] - order[b.tone]); // problemas primeiro (sort estável mantém a ordem dentro de cada tom)
-    const blocks = [timeline]; if (money_) blocks.push(money_); if (checks.length) blocks.push({ type: 'checks', title: 'Está tudo batendo?', items: checks });
+    for (const x of ses) if (x.semReforco && x.status && !/sem reforço/.test(x.status[0])) x.status = [`${x.status[0] === 'fechado' ? 'reabriu' : x.status[0]} · sem reforço`, 'warn'];
+    timeline.rows = ses.map((x) => ({ cells: [x.operator || 'Sem operador', hm(x.opened_at), x.closed_at ? hm(x.closed_at) : '—', x.time, x.status[0]], tones: [null, null, null, null, x.status[1]] }));
+    if (!ses.length) timeline.rows.push({ cells: ['Nenhum caixa aberto', '', '', '', ''], tones: [] });
+    const blocks = [timeline]; if (money_) blocks.push(money_); if (saldo_) blocks.push(saldo_); if (checks.length) blocks.push({ type: 'checks', title: 'Está tudo batendo?', items: checks });
     const caption = `${title} · ${subtitle}${result.tone === 'warn' ? ` · ⚠️ ${warns} ponto(s) de atenção` : result.tone === 'ok' ? ' · ✅ tudo batendo' : ''}`;
     return { title, subtitle, info, blocks, result, notes: [`Tolerância de diferença no dinheiro: ${money(tol)}.`], caption };
   }

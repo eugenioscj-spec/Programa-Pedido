@@ -288,11 +288,11 @@ test('relatório de caixa em imagem (tabela PNG) e envio da imagem com legenda',
   assert.equal(timeline.title, 'Linha do tempo');
   assert.deepEqual(timeline.rows.map((r) => r.cells), [['Operador 2', '09:00', '15:00', '6h00', 'fechado'], ['Operador 1', '11:13', '20:15', '9h02', 'fechado']], 'na ordem de abertura');
   assert.match(timeline.note, /Dois caixas abertos ao mesmo tempo: Operador 1 e Operador 2/);
-  assert.equal(dinheiro.title, 'Dinheiro no caixa');
-  assert.deepEqual(dinheiro.rows[1].cells, ['Operador 1 (11:13)', 'R$ 300,00', 'R$ 302,03', '+ R$ 2,03']);
-  assert.equal(dinheiro.rows[1].tones[3], 'warn');
-  assert.equal(dinheiro.rows[0].tones[3], 'ok', 'dentro da tolerância');
-  assert.deepEqual(dinheiro.total.cells, ['Total', 'R$ 400,00', 'R$ 402,53', '+ R$ 2,53']);
+  assert.equal(dinheiro.title, 'Dinheiro na gaveta');
+  assert.deepEqual(dinheiro.rows[1].cells, ['Op. 1 · 11:13–20:15', '—', '—', 'R$ 300,00', 'R$ 302,03', '+ R$ 2,03', 'R$ 302,03']);
+  assert.equal(dinheiro.rows[1].tones[5], 'warn');
+  assert.equal(dinheiro.rows[0].tones[5], 'ok', 'dentro da tolerância');
+  assert.deepEqual(dinheiro.total.cells, ['Na gaveta no fim do dia', '', '—', 'R$ 400,00', 'R$ 402,53', '+ R$ 2,53', 'R$ 402,53']);
   assert.equal(checks.title, 'Está tudo batendo?');
   assert.equal(checks.items[0].tone, 'warn', 'problemas primeiro');
   assert.match(checks.items[0].text, /Operador 1 \(11:13\): sobra de R\$ 2,03/);
@@ -330,13 +330,17 @@ test('análise do caixa: reabertura, caixa que ficou aberto, venda avulsa e o co
   add('saldo_inicial', 'Caixa 1', '200,00'); add('saldo_inicial', 'Cofre', '100,00');
   add('sangria', 'Caixa 1', '50,00'); add('recolhimento', 'Caixa 1', '100,00');
   const spec = createRelatorioSocios(db).cashSpec(D, loja2);
-  const [timeline, dinheiro, checks] = spec.blocks;
+  const [timeline, dinheiro, saldo, checks] = spec.blocks;
   assert.deepEqual(timeline.rows.map((r) => r.cells[4]), ['fechado', 'reabriu 12 s após fechar e ficou aberto', 'venda avulsa (sem dinheiro)']);
   assert.equal(timeline.rows[1].tones[4], 'bad');
-  assert.equal(dinheiro.title, 'Dinheiro');
-  // Caixa 1: inicial 200 + vendas 150 − sangria 50 = esperado 300; contado 300; saldo final 300 − 100 recolhido = 200
-  assert.deepEqual(dinheiro.rows[0].cells, ['Caixa 1 (Op. 1)', 'R$ 200,00', 'R$ 150,00', 'R$ 50,00', 'R$ 300,00', 'R$ 300,00', 'bateu', 'R$ 200,00']);
-  assert.deepEqual(dinheiro.rows.at(-1).cells, ['Cofre', 'R$ 100,00', '—', '+ R$ 150,00', '—', '—', '—', 'R$ 250,00']);
+  assert.equal(dinheiro.title, 'Dinheiro na gaveta');
+  // Caixa 1: reforço 200 + vendas 150 − sangria 50 = soma 300; informado 300; na gaveta 300
+  assert.deepEqual(dinheiro.rows[0].cells, ['Op. 1 · 10:00–15:06', 'R$ 200,00', 'R$ 150,00', 'R$ 300,00', 'R$ 300,00', 'bateu', 'R$ 300,00']);
+  assert.equal(dinheiro.rows.length, 2, 'só o operador que mexeu com dinheiro');
+  assert.equal(saldo.title, 'Saldo final');
+  // saldo final = 300 na gaveta − 100 recolhido = 200 (reforço de amanhã); cofre 100 + 150 = 250
+  assert.deepEqual(saldo.rows[0].cells, ['Caixa 1 (Op. 1)', 'R$ 300,00', '− R$ 100,00', 'R$ 200,00']);
+  assert.deepEqual(saldo.rows.at(-1).cells, ['Cofre', 'R$ 100,00 + R$ 150,00', 'R$ 0,00', 'R$ 250,00']);
   const t = checks.items.map((c) => `${c.tone}: ${c.text}`);
   assert.match(t[0], /^bad: Operador 1 abriu às 15:06 e não fechou/);
   assert.ok(t.some((x) => /^warn: Operador 1 fechou e reabriu o caixa 12 s depois/.test(x)));
@@ -346,4 +350,56 @@ test('análise do caixa: reabertura, caixa que ficou aberto, venda avulsa e o co
   assert.equal(spec.result.tone, 'warn');
   const png = createRelatorioSocios(db).cashImage(D, loja2).png;
   assert.equal(png.subarray(1, 4).toString('latin1'), 'PNG');
+});
+
+test('gaveta: reabriu sem reforço soma ao fechamento anterior; com reforço o novo fechamento é o total', () => {
+  const { drawerChain } = require('../src/caixa-gaveta');
+  const a = { operator: 'Operador 1', opened_at: '10:00:00', closed_at: '15:00:00', cash_registered_cents: 30000, cash_informed_cents: 30000 };
+  const sem = drawerChain([a, { operator: 'Operador 1', opened_at: '15:01:00', closed_at: '20:00:00', cash_registered_cents: 2000, cash_informed_cents: 2000 }]);
+  assert.equal(sem.sessions[1].mode, 'sem_reforco');
+  assert.equal(sem.sessions[1].carried, 30000);
+  assert.equal(sem.end.cnt, 32000, 'na gaveta = 300 + 20');
+  assert.equal(sem.net, 32000);
+  assert.equal(sem.reopened_without, 1);
+  const com = drawerChain([a, { operator: 'Operador 1', opened_at: '15:01:00', closed_at: '20:00:00', cash_registered_cents: 32000, cash_informed_cents: 31950 }]);
+  assert.equal(com.sessions[1].mode, 'com_reforco');
+  assert.equal(com.end.cnt, 31950, 'o novo fechamento já é o total');
+  assert.equal(com.net, 32000 - 30000 + 30000 - 0 - 30000 + 30000, 'reforço feito com o dinheiro da gaveta não conta como entrada');
+  assert.equal(com.diff, -50);
+});
+
+test('relatório de caixa: reabertura sem reforço, reforço calculado e comparação com ontem', () => {
+  const { db, st2 } = salesDb();
+  const loja2 = db.prepare("SELECT id FROM locations WHERE name LIKE 'Loja 2%'").get().id;
+  const D = '2026-12-16'; const Y = '2026-12-15';
+  db.prepare("INSERT INTO cplug_daily_totals (store_id, date, products_cents, other_cents, payments_cents, item_count) VALUES (?, ?, 12000, 0, 12000, 1)").run(st2, D);
+  db.prepare("INSERT INTO cplug_daily_payments (store_id, date, method, value_cents, returns_cents) VALUES (?, ?, 'Dinheiro', 12000, 0)").run(st2, D);
+  const ses = db.prepare(`INSERT INTO cplug_cash_sessions (store_id, date, seq, operator, opened_at, closed_at, cash_informed_cents, cash_registered_cents, cash_diff_cents, total_diff_cents, rows_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}')`);
+  db.prepare('INSERT INTO cplug_cash_days (store_id, date, openings) VALUES (?, ?, 1)').run(st2, Y);
+  ses.run(st2, Y, 1, 'Operador 1', '10:00:00', '20:00:00', 20000, 20000, 0, 0);
+  db.prepare('INSERT INTO cplug_cash_days (store_id, date, openings) VALUES (?, ?, 2)').run(st2, D);
+  ses.run(st2, D, 1, 'Operador 1', '10:00:00', '15:00:00', 30000, 30000, 0, 0); // reforço 200 + vendas 100
+  ses.run(st2, D, 2, 'Operador 1', '16:00:00', '16:05:00', 2000, 2000, 0, 0); // reabriu sem reforço, vendeu 20
+  const spec = createRelatorioSocios(db).cashSpec(D, loja2);
+  const [timeline, dinheiro, checks] = spec.blocks;
+  assert.equal(timeline.rows[1].cells[4], 'reabriu · sem reforço');
+  assert.deepEqual(dinheiro.rows[0].cells, ['Op. 1 · 10:00–15:00', 'R$ 200,00 *', 'R$ 100,00', 'R$ 300,00', 'R$ 300,00', 'bateu', 'R$ 300,00']);
+  assert.deepEqual(dinheiro.rows[1].cells, ['Op. 1 · 16:00–16:05', 'não fez (R$ 0,00)', 'R$ 20,00', 'R$ 20,00', 'R$ 20,00', 'bateu', 'R$ 320,00']);
+  assert.deepEqual(dinheiro.total.cells, ['Na gaveta no fim do dia', '', 'R$ 120,00', 'R$ 320,00', 'R$ 320,00', 'bateu', 'R$ 320,00']);
+  const t = checks.items.map((c) => `${c.tone}: ${c.text}`);
+  assert.ok(t.some((x) => /^info: Operador 1 reabriu às 16:00 sem fazer o reforço e informou R\$ 20,00: na gaveta ficou R\$ 300,00 \+ R\$ 20,00 = R\$ 320,00/.test(x)), t.join('\n'));
+  assert.ok(t.some((x) => /^ok: Operador 1: reforço de hoje \(R\$ 200,00\) = o que ficou na gaveta ontem/.test(x)), t.join('\n'));
+
+  // com o controle de caixa e cofre: vendas = gaveta (300 + 20) − saldo inicial 200 = 120 = CPlug
+  const { createCashControl } = require('../src/cash-control');
+  const cc = createCashControl(db);
+  const p = Object.fromEntries(cc.places(loja2).map((x) => [x.name, x.id]));
+  cc.addMove({ locationId: loja2, type: 'saldo_inicial', placeId: p['Caixa 1'], date: D, amount: '200,00', note: '', user: 't' });
+  const day = cc.report({ locationId: loja2, from: D, to: D }).days.find((d) => d.date === D);
+  const c1 = day.caixas.find((c) => c.name === 'Caixa 1');
+  assert.equal(c1.contado, 32000);
+  assert.equal(c1.vendas, 12000);
+  assert.equal(c1.final, 32000);
+  assert.equal(day.cash_sales_calc, 12000);
+  assert.ok(!day.alerts.some((a) => /Vendas em dinheiro pelo controle/.test(a)), day.alerts.join('; '));
 });

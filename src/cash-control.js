@@ -1,5 +1,7 @@
 'use strict';
 
+const { drawerChain } = require('./caixa-gaveta');
+
 // Controle do dinheiro de cada loja (pedido do dono, 16/12/2026): Caixa 1, Caixa 2 e Cofre.
 // - Caixa: abre com o saldo que ficou (fundo/reforço) e fecha com saldo inicial + vendas em dinheiro − sangrias.
 //   O esperado e o contado no fechamento vêm do CPlug (relatório Movimento de Caixa, por operador: Operador 1 = Caixa 1).
@@ -114,10 +116,13 @@ function createCashControl(db) {
           ss.forEach((x) => mapped.add(x.id));
           c.sessions = ss.map((x) => ({ opened_at: x.opened_at, closed_at: x.closed_at, informed: x.cash_informed_cents, registered: x.cash_registered_cents, diff: x.cash_diff_cents }));
           if (ss.length) {
-            c.esperado = ss.reduce((a, x) => a + (x.cash_registered_cents || 0), 0);
-            c.contado = ss.reduce((a, x) => a + (x.cash_informed_cents || 0), 0);
-            c.diferenca = c.contado - c.esperado;
-            c.vendas = c.esperado - c.inicial - c.reforcos + c.sangrias;
+            // a gaveta é uma só no dia: reabertura sem reforço soma ao que já estava; com reforço, o novo fechamento é o total
+            const ch = drawerChain(ss);
+            c.contado = ch.end ? ch.end.cnt : 0;
+            c.diferenca = ch.diff;
+            c.esperado = c.contado - c.diferenca;
+            c.vendas = ch.net - c.inicial - c.reforcos + c.sangrias;
+            c.reabriu_sem_reforco = ch.reopened_without;
             c.final = c.contado - c.recolhido;
             if (ss.some((x) => !x.closed_at)) day.alerts.push(`${p.name}: caixa aberto e não fechado no CPlug.`);
             if (c.vendas < 0) day.alerts.push(`${p.name}: o CPlug esperava ${fmt(c.esperado)}, menos do que o saldo inicial + reforços − sangrias (${fmt(c.inicial + c.reforcos - c.sangrias)}). Confira o saldo inicial, os reforços e as sangrias lançados.`);

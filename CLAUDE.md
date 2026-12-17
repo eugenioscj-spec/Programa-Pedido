@@ -219,6 +219,14 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     por sessão; "Está tudo batendo?" (problemas primeiro): dinheiro × tolerância, cartão/Pix informado × registrado, cartão/Pix
     dos caixas × vendas do dia por forma (venda fora de caixa), vendas em dinheiro do controle × CPlug, sangrias do dia,
     caixa sem fechamento, reabertura, cancelamentos, problemas de leitura. Legenda: "N ponto(s) de atenção" ou "tudo batendo".
+    17/12 (pedido do dono: reforço, vendas em dinheiro, soma, informado; REABERTURA SEM REFORÇO): `src/caixa-gaveta.js`
+    (drawerChain): a gaveta de cada operador é uma só no dia. Reabriu com esperado < o que ficou na gaveta (− tolerância) = SEM
+    reforço (operador informa só o novo; na gaveta = fechamento anterior + novo); senão = COM reforço (novo fechamento já é o
+    total). Bloco "Dinheiro na gaveta" por sessão: Reforço | + Vendas dinheiro | = Soma | Informado | Diferença | Na gaveta, e
+    linha "Na gaveta no fim do dia"; bloco "Saldo final" (com Caixa e cofre lançado: na gaveta − recolhido = reforço de amanhã;
+    cofre). Reforço da 1ª sessão: controle lançado; senão, com um só operador com dinheiro, CALCULADO = soma do CPlug − vendas
+    em dinheiro do dia (marcado *). Checagens: reabriu sem reforço (info, mostra a soma), reforço de hoje × gaveta de ontem.
+    cash-control.report usa a corrente (contado = fim da gaveta; vendas = entradas das sessões − inicial − reforços + sangrias).
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e
     alertas, relatório automático de segunda-feira, cópia de segurança fora do Render, feriados no "dia útil".
