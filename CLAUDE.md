@@ -230,6 +230,10 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     17/12: o CPlug NÃO guarda o reforço digitado na abertura (o PDF só traz o esperado). Sem o Caixa e cofre lançado: reforço
     do DIA = entradas das sessões (inclusive caixa aberto) − vendas em dinheiro do CPlug; por operador = gaveta dele ontem
     "(ontem)" e o que sobrar sem valor recebe a diferença "*"; tudo de ontem e ≠ calculado → aviso (saiu/entrou dinheiro).
+    17/12: PROCURA do reforço no CPlug (`cplug.searchCash`, Integrações → CPlug → "Procurar o reforço no CPlug", POST
+    /integracoes/cplug/caixa/procurar + download): abre só para leitura /sistema/pdv/gerenciamento, /pdv, logs-de-usuarios,
+    fluxo-de-caixa, extratos, self-service, relatorios/vendas; envia formulário de /relatorios/ com o dia; segue listas ajax
+    (DataTables) e links de caixa/abertura/log (1 nível); procura abertura/suprimento/reforço/troco/sangria. Aguardando o resultado.
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e
     alertas, relatório automático de segunda-feira, cópia de segurança fora do Render, feriados no "dia útil".

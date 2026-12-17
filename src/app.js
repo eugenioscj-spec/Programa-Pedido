@@ -1028,6 +1028,23 @@ function createApp(db, { testMode = false, whatsappLib = null } = {}) {
       })),
     });
   });
+  // Procura (só lendo) a tela do CPlug que mostra o reforço digitado na abertura do caixa.
+  let cplugSearch = null;
+  admin.post('/integracoes/cplug/caixa/procurar', async (req, res) => {
+    const date = T.isDate(String(req.body?.date || '')) ? String(req.body.date) : T.addDays(T.localDate(), -1);
+    try {
+      cplugSearch = await cplug.searchCash({ date, ...cplugEnv() });
+    } catch (e) {
+      cplugSearch = { date, fetched_at: new Date().toISOString(), error: e.message, found: [], stores: [], pages: e.pages || [] };
+    }
+    res.json({ date, error: cplugSearch.error || null, found: cplugSearch.found, requests: cplugSearch.requests || 0,
+      stores: cplugSearch.stores.map((st) => ({ name: st.name, errors: st.errors, probes: st.probes.map((p) => ({ path: p.path, status: p.status, title: p.title, hits: p.hits.length, extra: p.extra.length })) })) });
+  });
+  admin.get('/integracoes/cplug/caixa/procurar/diagnostico', (req, res) => {
+    if (!cplugSearch) throw new BusinessError('Rode a procura antes.');
+    res.attachment(`procura-reforco-cplug-${cplugSearch.date}.json`);
+    res.type('application/json').send(JSON.stringify(cplugSearch, null, 1));
+  });
   admin.get('/integracoes/cplug/caixa/diagnostico', (req, res) => {
     if (!cplugCash) throw new BusinessError('Rode o diagnóstico do caixa antes.');
     res.attachment(`diagnostico-cplug-caixa-${cplugCash.date}.json`);

@@ -196,7 +196,7 @@ const redactHtml = (html) => String(html)
 function createSession({ base = BASE, fetchImpl = fetch } = {}) {
   const jar = new Map();
   const cookieHeader = () => [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
-  async function request(path, { method = 'GET', form, referer, binary = false } = {}) {
+  async function request(path, { method = 'GET', form, referer, binary = false, ajax = false } = {}) {
     let url = new URL(path, base).toString();
     let body = form ? new URLSearchParams(form).toString() : undefined;
     for (let hop = 0; hop < 6; hop += 1) {
@@ -211,6 +211,7 @@ function createSession({ base = BASE, fetchImpl = fetch } = {}) {
             ...(body ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}),
             ...(xsrf ? { 'X-XSRF-TOKEN': decodeURIComponent(xsrf) } : {}),
             ...(referer ? { Referer: new URL(referer, base).toString() } : {}),
+            ...(ajax ? { 'X-Requested-With': 'XMLHttpRequest' } : {}),
           },
           signal: AbortSignal.timeout(45000),
         });
@@ -493,6 +494,112 @@ async function exploreCash({ date, empresa, usuario, senha, base, fetchImpl, wai
   return { date, fetched_at: new Date().toISOString(), menu, paths, stores, pages };
 }
 
+// ---------- Procura, só lendo, a tela do CPlug que mostra o REFORÇO (valor digitado na abertura do caixa) ----------
+// O "Movimento de Caixa" (PDF) só traz o total esperado. Aqui o robô abre telas candidatas (PDV, logs, extratos,
+// fluxo de caixa, relatório dinâmico), envia os formulários de RELATÓRIO com o dia, segue as listas que a página carrega
+// (DataTables) e procura as palavras abertura/suprimento/reforço/troco/sangria. Só GET (e POST de /relatorios/).
+const SEARCH_PATHS = ['/sistema/pdv/gerenciamento', '/sistema/pdv', '/sistema/relatorios/logs-de-usuarios', '/sistema/fluxo-de-caixa',
+  '/sistema/extratos', '/sistema/relatorios/self-service', '/sistema/relatorios/vendas'];
+const SEARCH_RE = /(suprimento|sangria|abertura|refor[cç]o|troco|fundo de caixa|valor inicial|saldo inicial|movimenta[cç][aã]o de caixa)/gi;
+
+function keywordHits(raw, max = 20) {
+  const t = /^\s*[[{]/.test(raw) ? String(raw).replace(/\s+/g, ' ') : text(raw);
+  const out = []; const seen = new Set();
+  for (const m of t.matchAll(SEARCH_RE)) {
+    const ctx = t.slice(Math.max(0, m.index - 140), m.index + 160).trim();
+    const key = ctx.slice(100, 220);
+    if (seen.has(key)) continue;
+    seen.add(key); out.push(ctx);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+// Endereços que a página carrega por trás (listas DataTables, ajax), só dentro de /sistema e sem ação perigosa.
+function ajaxUrls(html, pageUrl) {
+  const out = new Set();
+  const re = /(?:url|ajax|source|sAjaxSource)\s*[:=]\s*["'`]([^"'`]+)["'`]|data-(?:url|source|ajax)=["']([^"']+)["']/gi;
+  for (const m of String(html).matchAll(re)) {
+    const u = decode(m[1] || m[2] || '');
+    if (!u || /\$\{|\+/.test(u)) continue;
+    let path; try { const x = new URL(u, pageUrl); if (x.host !== new URL(pageUrl).host) continue; path = x.pathname + x.search; } catch { continue; }
+    if (!/^\/sistema\//.test(path) || UNSAFE.test(path) || /\.(js|css|png|jpg|svg|woff2?)$/i.test(path)) continue;
+    out.add(path);
+  }
+  return [...out].slice(0, 6);
+}
+
+async function searchCash({ date, empresa, usuario, senha, base, fetchImpl, wait = sleep, gap = 2500, maxRequests = 60 } = {}) {
+  if (!empresa || !usuario || !senha) throw new CplugError('Faltam as variáveis CPLUG_EMPRESA, CPLUG_USUARIO e CPLUG_SENHA no servidor.');
+  const s = createSession({ base, fetchImpl });
+  const pages = [];
+  const keep = (name, html) => { if (pages.length < 60) pages.push({ name, html: redactHtml(html).slice(0, MAX_PAGE) }); };
+  const home = await signIn(s, { empresa, usuario, senha, keep, pages });
+  let companies = parseCompanies(home.html);
+  if (!companies.length) companies = [{ id: null, name: 'Empresa atual' }];
+  let budget = maxRequests;
+  const get = async (path, opts = {}) => { budget -= 1; await wait(gap); return s.request(path, opts); };
+  const stores = [];
+  for (const c of companies) {
+    const store = { id: c.id, name: c.name, probes: [], errors: [] };
+    try {
+      if (c.id !== null) await s.request(`/sistema/empresa/escolhida/${c.id}/back`, { referer: '/sistema' });
+      for (const path of SEARCH_PATHS) {
+        if (budget <= 0) break;
+        const page = await get(path, { referer: '/sistema' });
+        const probe = { path, status: page.status, title: text((page.html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || ''),
+          hits: keywordHits(page.html), data: dataArrays(page.html).slice(0, 3).map((d) => ({ count: d.length, sample: d.slice(0, 5) })), forms: forms(page.html).map((f) => ({ action: f.action, method: f.method, fields: f.fields.map((x) => x.name) })), extra: [] };
+        keep(`loja-${c.id}${path.replace(/\//g, '-')}`, page.html);
+        if (page.status === 200) {
+          const actionOf = (f) => (f.action ? new URL(f.action, new URL(page.url)).pathname : new URL(page.url).pathname);
+          const form = forms(page.html).find((f) => /\/relatorios\//.test(actionOf(f)) && !UNSAFE.test(actionOf(f))
+            && f.fields.some((x) => /(dt|date|data)/i.test(x.name) || x.type === 'date'));
+          const look = [];
+          if (form && budget > 0) {
+            const action = actionOf(form);
+            let body = fillDates(form, date, formToken(page.html)); let r = null;
+            for (let attempt = 0; attempt < 3 && budget > 0; attempt += 1) {
+              r = form.method === 'POST' ? await get(action, { method: 'POST', form: body, referer: path }) : await get(`${action}?${new URLSearchParams(body)}`, { referer: path });
+              const m = r.html.match(WAIT_RE); if (!m) break;
+              await wait((Number(m[1]) + 1) * 1000);
+            }
+            if (r) { look.push(['formulario', action, r]); keep(`loja-${c.id}${path.replace(/\//g, '-')}-resultado`, r.html); }
+          }
+          const [dd, mm, yy] = [date.slice(8, 10), date.slice(5, 7), date.slice(0, 4)];
+          for (const u of ajaxUrls(page.html, page.url)) {
+            if (budget <= 0) break;
+            const sep = u.includes('?') ? '&' : '?';
+            const url = `${u}${sep}draw=1&start=0&length=100&data_inicio=${dd}/${mm}/${yy}&data_fim=${dd}/${mm}/${yy}&dt_start=${dd}/${mm}/${yy}&dt_end=${dd}/${mm}/${yy}`;
+            const r = await get(url, { referer: path, ajax: true });
+            look.push(['lista', u, r]); keep(`loja-${c.id}-lista${u.replace(/[/?&=]/g, '-').slice(0, 80)}`, r.html);
+          }
+          // links da própria página que falam de caixa/abertura/suprimento/log (um nível, só abrir)
+          const links = [];
+          for (const m of String(page.html).matchAll(/<a\b[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+            let lp; try { const x = new URL(decode(m[1]), page.url); if (x.host !== new URL(page.url).host) continue; lp = x.pathname; } catch { continue; }
+            if (!/^\/sistema\//.test(lp) || UNSAFE.test(lp) || lp === path || SEARCH_PATHS.includes(lp)) continue;
+            if (/caixa|abertura|suprimento|sangria|log|moviment|turno/i.test(`${lp} ${norm(text(m[2]))}`)) links.push(lp);
+          }
+          for (const lp of [...new Set(links)].slice(0, 3)) {
+            if (budget <= 0) break;
+            const r = await get(lp, { referer: path });
+            look.push(['link', lp, r]); keep(`loja-${c.id}${lp.replace(/\//g, '-')}`, r.html);
+          }
+          for (const [kind, p2, r] of look) probe.extra.push({ kind, path: p2, status: r.status, hits: keywordHits(r.html), data: dataArrays(r.html).slice(0, 3).map((d) => ({ count: d.length, sample: d.slice(0, 5) })) });
+        }
+        store.probes.push(probe);
+      }
+    } catch (e) { store.errors.push(e.message); }
+    stores.push(store);
+  }
+  const found = [];
+  for (const st of stores) for (const p of st.probes) {
+    if (p.hits.length) found.push({ loja: st.name, path: p.path, hits: p.hits.slice(0, 5) });
+    for (const x of p.extra) if (x.hits.length) found.push({ loja: st.name, path: x.path, hits: x.hits.slice(0, 5) });
+  }
+  return { date, fetched_at: new Date().toISOString(), found, stores, pages, requests: maxRequests - budget };
+}
+
 // ---------- Caixa do CPlug: leitura diária do relatório "Movimento de Caixa" (só leitura) ----------
 // O relatório vem em PDF (TCPDF). Por operador ("CAIXA Operador 1 (LOJA)"), cada abertura de caixa tem
 // "DATA dd/mm/aaaa HORÁRIO hh:mm:ss' às 'hh:mm:ss" (sem o fim = caixa não fechado) e as linhas
@@ -627,4 +734,4 @@ async function fetchCash({ date, empresa, usuario, senha, base, fetchImpl, wait 
   return { date, fetched_at: new Date().toISOString(), stores };
 }
 
-module.exports = { fetchCash, parseCashPdf, pdfLines, CASH_COLS, exploreCash, cashLinks, forms, fetchDay, parseProducts, parsePayments, dataArrays, parseCompanies, tables, cents, qty, formToken, redactHtml, CplugError };
+module.exports = { searchCash, keywordHits, ajaxUrls, fetchCash, parseCashPdf, pdfLines, CASH_COLS, exploreCash, cashLinks, forms, fetchDay, parseProducts, parsePayments, dataArrays, parseCompanies, tables, cents, qty, formToken, redactHtml, CplugError };

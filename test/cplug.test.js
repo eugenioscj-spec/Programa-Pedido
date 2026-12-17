@@ -203,3 +203,48 @@ test('diagnóstico do caixa: acha o relatório no menu, gera com o dia e não ab
   assert.ok(!seen.some((x) => /abrir|fechar/.test(x)), 'não abriu links que alteram o caixa');
   assert.ok(!JSON.stringify(r).includes('certa') && !/tok[a-z0-9]{4}/.test(JSON.stringify(r.stores)), 'sem senha nem código de segurança');
 });
+
+test('procura do reforço: abre telas candidatas, segue a lista da página e acha "suprimento", sem abrir links de alterar', async (t) => {
+  const seen = [];
+  const sessions = new Map();
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      seen.push(`${req.method} ${req.url}`);
+      const sid = (req.headers.cookie || '').match(/laravel_session=(\w+)/)?.[1];
+      const sess = sid && sessions.get(sid);
+      const form = Object.fromEntries(new URLSearchParams(body));
+      const send = (status, html, headers = {}) => { res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', ...headers }); res.end(html); };
+      if (req.url === '/login' && req.method === 'GET') {
+        const id = Math.random().toString(36).slice(2);
+        sessions.set(id, { token: `tok${id}`, logged: false });
+        return send(200, `<form method="POST"><input type="hidden" name="_token" value="tok${id}"><input type="password" name="password"></form>`, { 'Set-Cookie': `laravel_session=${id}; path=/` });
+      }
+      if (req.url === '/login') { sess.logged = form.password === 'certa'; return send(302, '', { Location: '/sistema' }); }
+      if (!sess?.logged) return send(302, '', { Location: '/login' });
+      if (req.url === '/sistema') return send(200, '<a href="/sistema/empresa/escolhida/2/back">MT SINOP BURITIS</a>');
+      if (/escolhida\/2\/back/.test(req.url)) return send(302, '', { Location: '/sistema' });
+      if (req.url === '/sistema/pdv/gerenciamento') {
+        return send(200, `<h4>Gerência do PDV</h4><a href="/sistema/pdv/caixas/9">Caixas do PDV</a><a href="/sistema/pdv/caixa/9/fechar">Fechar caixa</a>
+          <script>$('#t').DataTable({ ajax: { url: "/sistema/pdv/gerenciamento/lista" } });</script>`);
+      }
+      if (req.url.startsWith('/sistema/pdv/gerenciamento/lista')) {
+        assert.equal(req.headers['x-requested-with'], 'XMLHttpRequest');
+        return send(200, JSON.stringify({ data: [{ operador: 'Operador 1', tipo: 'Suprimento', valor: '200,00', hora: '11:13' }] }));
+      }
+      if (req.url === '/sistema/pdv/caixas/9') return send(200, '<table><tr><th>Abertura</th><th>Valor inicial</th></tr><tr><td>11:13</td><td>R$ 200,00</td></tr></table>');
+      return send(404, 'não achei');
+    });
+  });
+  await new Promise((r) => server.listen(0, r));
+  t.after(() => server.close());
+  const { searchCash } = require('../src/cplug');
+  const r = await searchCash({ date: '2026-12-16', empresa: '1', usuario: 'robo', senha: 'certa', base: `http://127.0.0.1:${server.address().port}`, wait: async () => {} });
+  const paths = r.found.map((f) => f.path);
+  assert.ok(paths.includes('/sistema/pdv/gerenciamento/lista'), JSON.stringify(r.found));
+  assert.ok(paths.includes('/sistema/pdv/caixas/9'));
+  assert.match(r.found.find((f) => f.path === '/sistema/pdv/gerenciamento/lista').hits[0], /Suprimento/);
+  assert.ok(!seen.some((x) => /fechar|abrir/.test(x)), 'não abriu links que alteram o caixa');
+  assert.ok(!JSON.stringify(r).includes('certa'), 'sem senha');
+});

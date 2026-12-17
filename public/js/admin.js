@@ -1750,6 +1750,14 @@ async function renderIntegrations() {
         <div class="field"><label>&nbsp;</label><a class="btn btn-secondary ${INT.cash ? '' : 'hidden'}" href="/api/admin/integracoes/cplug/caixa/diagnostico">Baixar diagnóstico do caixa</a></div>
       </div>
       <div id="int-cash">${INT.cash ? cashProbeResult(INT.cash) : ''}</div>
+      <h3 style="margin-bottom:4px">Onde o CPlug guarda o reforço?</h3>
+      <p class="small muted">Procura, só lendo, em outras telas do CPlug (PDV, logs de usuários, fluxo de caixa, extrato, relatórios) o valor digitado
+        na abertura do caixa (reforço/suprimento/troco), no dia escolhido acima. Leva de 3 a 5 minutos. Nada é alterado no CPlug.</p>
+      <div class="row">
+        <div class="field"><label>&nbsp;</label><button class="btn-secondary" id="btn-int-search" ${ok ? '' : 'disabled'}>Procurar o reforço no CPlug</button></div>
+        <div class="field"><label>&nbsp;</label><a class="btn btn-secondary ${INT.search ? '' : 'hidden'}" href="/api/admin/integracoes/cplug/caixa/procurar/diagnostico">Baixar resultado da procura</a></div>
+      </div>
+      <div id="int-search">${INT.search ? cashSearchResult(INT.search) : ''}</div>
     </div>
     <div id="int-result">${r ? integrationResult(r) : ''}</div>
     <div class="card" id="rede-card"><div class="empty">Carregando…</div></div>
@@ -1775,6 +1783,17 @@ async function renderIntegrations() {
     }
     renderIntegrations();
   }));
+  const searchBtn = $('#btn-int-search');
+  searchBtn.addEventListener('click', () => guard(async () => {
+    searchBtn.disabled = true;
+    searchBtn.textContent = 'Procurando no CPlug… (3 a 5 minutos, não feche a página)';
+    try {
+      INT.search = await api('/api/admin/integracoes/cplug/caixa/procurar', { method: 'POST', body: { date: INT.date } });
+    } finally {
+      searchBtn.disabled = false;
+    }
+    renderIntegrations();
+  }));
   const btn = $('#btn-int-test');
   btn.addEventListener('click', () => guard(async () => {
     btn.disabled = true;
@@ -1786,6 +1805,15 @@ async function renderIntegrations() {
     }
     renderIntegrations();
   }));
+}
+
+function cashSearchResult(r) {
+  if (r.error) return `<div class="alert alert-warn small">${esc(r.error)}</div>`;
+  const found = r.found.length ? `<table class="small"><thead><tr><th>Loja</th><th>Página</th><th>Trecho</th></tr></thead><tbody>
+    ${r.found.map((f) => `<tr><td>${esc(f.loja)}</td><td class="mono">${esc(f.path)}</td><td>${f.hits.map((h) => esc(h)).join('<hr style="margin:2px 0">')}</td></tr>`).join('')}</tbody></table>`
+    : '<p class="small">Nenhuma tela com "abertura", "suprimento", "reforço" ou "troco" encontrada.</p>';
+  return `<p class="small"><strong>Dia ${fmtDate(r.date, false)}</strong> · ${r.requests} página(s)/lista(s) abertas.</p>${found}
+    <p class="small muted">Baixe o resultado e mande para o Claude.</p>`;
 }
 
 function cashProbeResult(r) {
