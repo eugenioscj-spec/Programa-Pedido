@@ -233,6 +233,17 @@ test('procura do reforço: abre telas candidatas, segue a lista da página e ach
         assert.equal(req.headers['x-requested-with'], 'XMLHttpRequest');
         return send(200, JSON.stringify({ data: [{ operador: 'Operador 1', tipo: 'Suprimento', valor: '200,00', hora: '11:13' }] }));
       }
+      if (req.url.startsWith('/sistema/extratos?')) {
+        const q = new URL(req.url, 'http://x').searchParams;
+        assert.equal(q.get('date1'), '2026-12-16'); assert.equal(q.get('date2'), '2026-12-16');
+        const tr = (id, t, conta, desc, cat, valor) => `<tr><td><input type="checkbox" value="${id}" class="check_element"></td><td>16/12/26</td><td>16/12/26</td><td>${cat}</td><td>${conta}</td><td>${desc}</td><td>Dinheiro</td><td>${valor}</td><td>${valor}</td><td></td></tr>`;
+        if (q.get('page') === '1') {
+          return send(200, `<table>${tr(1, 'I', 'PDV 1 (MT SINOP BURITIS)', 'Reforço do PDV - Recebimento', 'Ajuste de Caixa', '150,00')}
+            ${tr(2, 'I', 'Conta Padrão', 'Venda 25244 (1/1)', 'Faturamento', '20,00')}</table>
+            <ul class="pagination"><li><a href="/sistema/extratos?results_per_page=500&page=2&date1=2026-12-16">2</a></li></ul>`);
+        }
+        return send(200, `<table>${tr(3, 'E', 'PDV 2 (MT SINOP BURITIS)', 'Sangria do PDV - Pagamento', 'Compras Supermercado', '1.065,40')}</table>`);
+      }
       if (req.url === '/sistema/pdv/caixas/9') return send(200, '<table><tr><th>Abertura</th><th>Valor inicial</th></tr><tr><td>11:13</td><td>R$ 200,00</td></tr></table>');
       return send(404, 'não achei');
     });
@@ -249,7 +260,11 @@ test('procura do reforço: abre telas candidatas, segue a lista da página e ach
   assert.ok(!JSON.stringify(r).includes('certa'), 'sem senha');
   const { summarizeSearch } = require('../src/cplug');
   const sum = summarizeSearch(r);
-  assert.match(sum.verdict, /Achei lançamentos de abertura\/suprimento em \/sistema\/pdv\/gerenciamento\/lista/);
-  assert.deepEqual(sum.rows[0], { loja: 'MT SINOP BURITIS', tela: '/sistema/pdv/gerenciamento/lista', operador: 'Operador 1', quando: '11:13', tipo: 'Suprimento', valor: '200,00' });
+  assert.deepEqual(r.stores[0].moves.map((x) => [x.tipo, x.pdv, x.valor_cents]), [['reforco', 'PDV 1', 15000], ['sangria', 'PDV 2', 106540]]);
+  assert.match(sum.verdict, /MT SINOP BURITIS: reforço R\$ 150,00, sangria R\$ 1\.065,40/);
+  assert.deepEqual(sum.rows[0], { loja: 'MT SINOP BURITIS', tela: '/sistema/extratos', operador: 'PDV 1', quando: '16/12/2026', tipo: 'Reforço', valor: '150,00' });
+  assert.equal(sum.rows[1].tipo, 'Sangria (Compras Supermercado)');
+  assert.ok(sum.rows.some((x) => x.tela === '/sistema/pdv/gerenciamento/lista' && x.tipo === 'Suprimento'));
+  assert.ok(!seen.some((x) => /excluir|delete/.test(x)), 'só abriu o Extrato, sem excluir nada');
   assert.match(summarizeSearch({ found: [], stores: [] }).verdict, /continua calculando/);
 });

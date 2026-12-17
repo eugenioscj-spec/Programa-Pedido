@@ -432,7 +432,7 @@ async function exploreCash({ date, empresa, usuario, senha, base, fetchImpl, wai
 
   const stores = [];
   for (const c of companies) {
-    const store = { id: c.id, name: c.name, probes: [], errors: [] };
+    const store = { id: c.id, name: c.name, moves: [], extrato_pages: 0, probes: [], errors: [] };
     try {
       if (c.id !== null) await s.request(`/sistema/empresa/escolhida/${c.id}/back`, { referer: '/sistema' });
       for (const path of paths) {
@@ -499,7 +499,61 @@ async function exploreCash({ date, empresa, usuario, senha, base, fetchImpl, wai
 // fluxo de caixa, relatório dinâmico), envia os formulários de RELATÓRIO com o dia, segue as listas que a página carrega
 // (DataTables) e procura as palavras abertura/suprimento/reforço/troco/sangria. Só GET (e POST de /relatorios/).
 const SEARCH_PATHS = ['/sistema/pdv/gerenciamento', '/sistema/pdv', '/sistema/relatorios/logs-de-usuarios', '/sistema/fluxo-de-caixa',
-  '/sistema/extratos', '/sistema/relatorios/self-service', '/sistema/relatorios/vendas'];
+  '/sistema/relatorios/self-service', '/sistema/relatorios/vendas'];
+
+// Financeiro → Extrato do CPlug (achado na procura de 17/12/2026): o PDV lança "Reforço do PDV - Recebimento" (entrada)
+// e "Sangria do PDV - Pagamento" (saída), em dinheiro, com a conta "PDV 1 (LOJA)" / "PDV 2 (LOJA)" e o valor.
+// A tela aceita o filtro por GET (o mesmo endereço dos botões de página), então o robô só ABRE a lista do dia.
+function extratoUrl(date, page = 1) {
+  const q = new URLSearchParams({ results_per_page: '500', page: String(page), date1: date, date2: date, period: 'all', obs: '', customer: '0',
+    account_plan: '', show_balance: '0', show_balance_past: '0', show_accounts: '0', show_total: '0', btn: 'btn_filter_now', show_period: '0',
+    supplier: '0', show_charts: '0', cost_center: '', type_filter: 'all-type', status_filter: 'all-status', transfer: 'off', payment_method: '',
+    date_period_filter: 'date', competence_date_filter: 'on', due_date_filter: '', payment_date_filter: '', recurrence_filter: 'off' });
+  return `/sistema/extratos?${q}`;
+}
+
+// Linhas de reforço/sangria do PDV na tabela do Extrato.
+// Colunas: [marcar, competência, pagamento, categoria, conta, descrição, método, valor original, valor final, …].
+function parseExtratoMoves(html) {
+  const out = [];
+  for (const m of String(html).matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
+    const row = m[1];
+    if (!/check_element/.test(row)) continue;
+    const cells = [...row.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map((c) => text(c[1]));
+    const desc = cells[5] || '';
+    const kind = /refor[cç]o do pdv/i.test(desc) ? 'reforco' : /sangria do pdv/i.test(desc) ? 'sangria' : null;
+    if (!kind) continue;
+    const conta = cells[4] || '';
+    const cm = conta.match(/^(.*?)\s*\(([^)]*)\)\s*$/);
+    const dt = (cells[1] || '').match(/(\d{2})\/(\d{2})\/(\d{2,4})/);
+    out.push({
+      id: (row.match(/value=["'](\d+)["']/) || [])[1] || null,
+      tipo: kind, data: dt ? `${dt[3].length === 2 ? `20${dt[3]}` : dt[3]}-${dt[2]}-${dt[1]}` : null,
+      pdv: cm ? cm[1].trim() : conta, loja: cm ? cm[2].trim() : null, categoria: cells[3] || '', descricao: desc,
+      metodo: cells[6] || '', valor_cents: cents(cells[8] || cells[7] || ''),
+    });
+  }
+  return out;
+}
+
+// Lê, só abrindo a tela, os reforços e sangrias do PDV de um dia na loja já escolhida (todas as páginas).
+async function extratoMoves(get, date, { maxPages = 10 } = {}) {
+  const moves = []; const seen = new Set(); let pages = 0; let last = 1; let firstHtml = '';
+  for (let page = 1; page <= Math.min(last, maxPages); page += 1) {
+    const r = await get(extratoUrl(date, page), { referer: '/sistema/extratos' });
+    pages += 1;
+    if (r.status !== 200) throw new CplugError(`O Extrato do CPlug não abriu (resposta ${r.status}).`);
+    if (page === 1) firstHtml = r.html;
+    for (const x of parseExtratoMoves(r.html)) {
+      const k = x.id || JSON.stringify(x);
+      if (!seen.has(k)) { seen.add(k); moves.push(x); }
+    }
+    const nums = [...r.html.matchAll(/[?&](?:amp;)?page=(\d+)/g)].map((x) => Number(x[1])).filter((n) => n < 1000);
+    last = Math.max(last, ...nums, 1);
+  }
+  // Só o dia pedido (se o CPlug ignorar o filtro, não misturar outros dias).
+  return { moves: moves.filter((x) => !x.data || x.data === date), pages, html: firstHtml };
+}
 const SEARCH_RE = /(suprimento|sangria|abertura|refor[cç]o|troco|fundo de caixa|valor inicial|saldo inicial|movimenta[cç][aã]o de caixa)/gi;
 
 function keywordHits(raw, max = 20) {
@@ -529,7 +583,7 @@ function ajaxUrls(html, pageUrl) {
   return [...out].slice(0, 6);
 }
 
-async function searchCash({ date, empresa, usuario, senha, base, fetchImpl, wait = sleep, gap = 2500, maxRequests = 60 } = {}) {
+async function searchCash({ date, empresa, usuario, senha, base, fetchImpl, wait = sleep, gap = 2500, maxRequests = 60, deep = true } = {}) {
   if (!empresa || !usuario || !senha) throw new CplugError('Faltam as variáveis CPLUG_EMPRESA, CPLUG_USUARIO e CPLUG_SENHA no servidor.');
   const s = createSession({ base, fetchImpl });
   const pages = [];
@@ -541,10 +595,16 @@ async function searchCash({ date, empresa, usuario, senha, base, fetchImpl, wait
   const get = async (path, opts = {}) => { budget -= 1; await wait(gap); return s.request(path, opts); };
   const stores = [];
   for (const c of companies) {
-    const store = { id: c.id, name: c.name, probes: [], errors: [] };
+    const store = { id: c.id, name: c.name, moves: [], extrato_pages: 0, probes: [], errors: [] };
     try {
       if (c.id !== null) await s.request(`/sistema/empresa/escolhida/${c.id}/back`, { referer: '/sistema' });
-      for (const path of SEARCH_PATHS) {
+      // 1º o Extrato filtrado no dia (é onde o reforço fica); depois as outras telas, se sobrar fôlego.
+      try {
+        const ex = await extratoMoves(get, date);
+        store.moves = ex.moves; store.extrato_pages = ex.pages;
+        keep(`loja-${c.id}-sistema-extratos-dia`, ex.html);
+      } catch (e) { store.errors.push(`Extrato: ${e.message}`); }
+      for (const path of (deep ? SEARCH_PATHS : [])) {
         if (budget <= 0) break;
         const page = await get(path, { referer: '/sistema' });
         const probe = { path, status: page.status, title: text((page.html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || ''),
@@ -622,13 +682,28 @@ function summarizeSearch(r) {
       if (!seen.has(key)) { seen.add(key); rows.push(row); }
     }
   }
+  // Extrato do CPlug: reforço e sangria do PDV com valor (o que realmente interessa).
+  const moves = [];
+  for (const st of r.stores || []) for (const x of st.moves || []) {
+    moves.push({ loja: st.name, tela: '/sistema/extratos', operador: x.pdv, quando: x.data ? `${x.data.slice(8, 10)}/${x.data.slice(5, 7)}/${x.data.slice(0, 4)}` : null,
+      tipo: x.tipo === 'reforco' ? 'Reforço' : `Sangria${x.categoria && !/ajuste de caixa/i.test(x.categoria) ? ` (${x.categoria})` : ''}`,
+      valor: (x.valor_cents / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) });
+  }
+  const totals = (r.stores || []).map((st) => {
+    const sum = (k) => (st.moves || []).filter((x) => x.tipo === k).reduce((a, x) => a + x.valor_cents, 0);
+    return { loja: st.name, reforco_cents: sum('reforco'), sangria_cents: sum('sangria'), lido: (st.extrato_pages || 0) > 0 };
+  });
+  const brl = (c) => `R$ ${(c / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const pagesWith = [...new Set((r.found || []).map((f) => f.path))];
   let verdict;
   if (r.error) verdict = `Não consegui procurar: ${r.error}`;
-  else if (rows.length) verdict = `Achei lançamentos de abertura/suprimento em ${[...new Set(rows.map((x) => x.tela))].join(', ')}. Dá para o sistema ler o reforço real dali.`;
+  else if (totals.some((t) => t.lido)) {
+    verdict = `Extrato do CPlug no dia: ${totals.map((t) => (t.lido ? `${t.loja}: reforço ${brl(t.reforco_cents)}, sangria ${brl(t.sangria_cents)}` : `${t.loja}: Extrato não lido`)).join(' · ')}.`;
+    rows.unshift(...moves);
+  } else if (rows.length) verdict = `Achei lançamentos de abertura/suprimento em ${[...new Set(rows.map((x) => x.tela))].join(', ')}. Dá para o sistema ler o reforço real dali.`;
   else if (pagesWith.length) verdict = `As palavras aparecem em ${pagesWith.length} tela(s), mas sem uma lista com valores por caixa. Veja os trechos abaixo; se nenhum mostrar o valor digitado, o CPlug não guarda o reforço numa tela de consulta e o sistema continua calculando.`;
   else verdict = 'Nenhuma tela de consulta do CPlug mostra o reforço digitado na abertura. O sistema continua calculando o reforço (gaveta de ontem e vendas em dinheiro).';
-  return { verdict, rows: rows.slice(0, 40), pages: (r.found || []).slice(0, 20), requests: r.requests || 0 };
+  return { verdict, totals, rows: rows.slice(0, 60), pages: (r.found || []).slice(0, 20), requests: r.requests || 0 };
 }
 
 // ---------- Caixa do CPlug: leitura diária do relatório "Movimento de Caixa" (só leitura) ----------
@@ -765,4 +840,4 @@ async function fetchCash({ date, empresa, usuario, senha, base, fetchImpl, wait 
   return { date, fetched_at: new Date().toISOString(), stores };
 }
 
-module.exports = { summarizeSearch, searchCash, keywordHits, ajaxUrls, fetchCash, parseCashPdf, pdfLines, CASH_COLS, exploreCash, cashLinks, forms, fetchDay, parseProducts, parsePayments, dataArrays, parseCompanies, tables, cents, qty, formToken, redactHtml, CplugError };
+module.exports = { parseExtratoMoves, extratoUrl, summarizeSearch, searchCash, keywordHits, ajaxUrls, fetchCash, parseCashPdf, pdfLines, CASH_COLS, exploreCash, cashLinks, forms, fetchDay, parseProducts, parsePayments, dataArrays, parseCompanies, tables, cents, qty, formToken, redactHtml, CplugError };
