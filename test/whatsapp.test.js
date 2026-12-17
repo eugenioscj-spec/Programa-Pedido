@@ -221,3 +221,36 @@ test('API: tela do WhatsApp mostra o QR Code como imagem e só o dono acessa', a
     assert.equal(st2.history[0].kind, 'teste');
   } finally { s.close(); }
 });
+
+test('relatório de caixa curto por loja e dia; envio só a contatos autorizados', async () => {
+  const { db, st2 } = salesDb();
+  const loja2 = db.prepare("SELECT id FROM locations WHERE name LIKE 'Loja 2%'").get().id;
+  db.prepare("INSERT INTO cplug_daily_totals (store_id, date, products_cents, other_cents, payments_cents, item_count) VALUES (?, '2026-12-16', 98000, 0, 98000, 1)").run(st2);
+  db.prepare("INSERT INTO cplug_daily_payments (store_id, date, method, value_cents, returns_cents) VALUES (?, '2026-12-16', 'Dinheiro', 5472, 0)").run(st2);
+  db.prepare("INSERT INTO cplug_cash_days (store_id, date, openings) VALUES (?, '2026-12-16', 3)").run(st2);
+  const ses = db.prepare(`INSERT INTO cplug_cash_sessions (store_id, date, seq, operator, opened_at, closed_at, cash_informed_cents, cash_registered_cents, cash_diff_cents, total_diff_cents, rows_json)
+    VALUES (?, '2026-12-16', ?, ?, ?, ?, ?, ?, ?, ?, '{}')`);
+  ses.run(st2, 1, 'Operador 1', '11:13:00', '20:15:00', 30203, 30000, 203, 203);
+  ses.run(st2, 2, 'Operador 2', '13:12:00', null, null, null, null, null);
+  ses.run(st2, 3, 'Operador 1', '20:22:00', '20:35:00', 0, 0, 0, 0);
+  const rel = createRelatorioSocios(db);
+  const t = rel.cashText('2026-12-16', loja2);
+  assert.match(t, /^\*Caixa · Loja 2 · quarta 16\/12\*/);
+  assert.match(t, /Vendas do dia: R\$ 980,00 · em dinheiro: R\$ 54,72/);
+  assert.match(t, /\*Operador 1\* · 11:13 às 20:15\nDinheiro: esperado R\$ 300,00 · contado R\$ 302,03\n⚠️ sobra R\$ 2,03/);
+  assert.match(t, /\*Operador 2\* · abriu 13:12 · ⚠️ sem fechamento/);
+  assert.match(t, /\*Operador 1\* · 20:22 às 20:35 · sem dinheiro ✅/);
+  assert.match(t, /\*Resultado:\* ⚠️ sobra R\$ 2,03 · atenção: Operador 1: sobra R\$ 2,03; Operador 2 não fechou o caixa/);
+  assert.match(rel.cashText('2026-12-17', loja2), /ainda não foi lido/);
+
+  const lib = fakeLib();
+  const wa = createWhatsApp(db, { loadLib: async () => lib, authDir: path.join(tmp(), 'auth') });
+  await wa.connect(); lib.qr(); await lib.pair();
+  assert.throws(() => wa.setContacts([{ nome: 'X', numero: '123' }]), /inválido/);
+  wa.setContacts([{ nome: 'Eugenio', numero: '(27) 99999-0000' }]);
+  assert.deepEqual(wa.contacts(), [{ name: 'Eugenio', number: '5527999990000' }]);
+  await assert.rejects(() => wa.send('x', { to: 'contato', number: '27911112222' }), /não está nos contatos/);
+  lib.last().onWhatsApp = async (jid) => [{ exists: true, jid: jid.replace('5527', '5527') }];
+  await wa.send(t, { to: 'contato', number: '27999990000' });
+  assert.equal(lib.sent[0].jid, '5527999990000@s.whatsapp.net');
+});

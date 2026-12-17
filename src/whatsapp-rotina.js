@@ -17,13 +17,13 @@ function createWhatsAppRotina(db, { wa, relatorio }) {
       .run(kind, ref || null, target?.jid || '', target?.name || null, status, text || null, error || null, user || null);
   }
 
-  async function send({ kind, ref, text, to = 'grupo', user = null }) {
+  async function send({ kind, ref, text, to = 'grupo', number = null, user = null }) {
     try {
-      const target = await wa.send(text, { to });
+      const target = await wa.send(text, { to, number });
       log({ kind, ref, target, status: 'enviado', text, user });
       return { ok: true, to: target.name };
     } catch (e) {
-      log({ kind, ref, target: { jid: to }, status: 'erro', text, error: e.message, user });
+      log({ kind, ref, target: { jid: to, name: to === 'contato' ? 'contato' : to }, status: 'erro', text, error: e.message, user });
       return { ok: false, error: e.message };
     }
   }

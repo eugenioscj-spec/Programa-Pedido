@@ -158,7 +158,56 @@ function createRelatorioSocios(db, { analytics = null, conciliacao = null } = {}
     return L.join('\n');
   }
 
-  return { daily, dailyText, weekly, weeklyText };
+  // Relatório curto do CAIXA de uma loja num dia (fechamento do CPlug, por operador).
+  function cashDay(date, locationId) {
+    if (!T.isDate(String(date || ''))) throw new Error('Data inválida.');
+    const loja = stores().find((l) => l.location_id === Number(locationId));
+    if (!loja) throw new Error('Loja não encontrada.');
+    if (!loja.store_id) throw new Error(`${loja.name}: sem ligação com o CPlug.`);
+    const day = db.prepare('SELECT openings, problems FROM cplug_cash_days WHERE store_id = ? AND date = ?').get(loja.store_id, date) || null;
+    const sessions = day ? db.prepare('SELECT * FROM cplug_cash_sessions WHERE store_id = ? AND date = ? ORDER BY opened_at, seq').all(loja.store_id, date).map((x) => {
+      let rows = {}; try { rows = JSON.parse(x.rows_json || '{}'); } catch { rows = {}; }
+      const other = Math.round((x.total_diff_cents || 0) - (x.cash_diff_cents || 0));
+      return { ...x, other_diff: other, rows };
+    }) : [];
+    return { loja, date, found: !!day, problems: day ? day.problems : null, sessions, sales: dayTotal(loja.store_id, date), pay: payments(loja.store_id, date), tolerance: tolerance() };
+  }
+
+  function cashText(date, locationId) {
+    const r = cashDay(date, locationId);
+    const hm = (t) => (t ? String(t).slice(0, 5) : '');
+    const L = [`*Caixa · ${r.loja.name} · ${weekday(date)} ${dm(date)}*`, ''];
+    if (!r.found) { L.push('O fechamento de caixa deste dia ainda não foi lido do CPlug.'); return L.join('\n'); }
+    if (r.sales !== null) L.push(`Vendas do dia: ${money(r.sales)} · em dinheiro: ${money(r.pay.dinheiro)}`);
+    let total = 0; const alerts = [];
+    for (const x of r.sessions) {
+      L.push('');
+      const op = x.operator || 'Sem operador';
+      if (!x.closed_at) {
+        L.push(`*${op}* · abriu ${hm(x.opened_at)} · ⚠️ sem fechamento`);
+        alerts.push(`${op} não fechou o caixa`);
+        continue;
+      }
+      const diff = x.cash_diff_cents || 0; total += diff;
+      if (!x.cash_registered_cents && !x.cash_informed_cents && !x.other_diff) {
+        L.push(`*${op}* · ${hm(x.opened_at)} às ${hm(x.closed_at)} · sem dinheiro ✅`); // caixa aberto só para uma venda avulsa
+        continue;
+      }
+      L.push(`*${op}* · ${hm(x.opened_at)} às ${hm(x.closed_at)}`);
+      const ok = Math.abs(diff) <= r.tolerance;
+      L.push(`Dinheiro: esperado ${money(x.cash_registered_cents)} · contado ${money(x.cash_informed_cents)}`);
+      L.push(diff === 0 ? '✅ bateu' : `${ok ? '✅' : '⚠️'} ${diff > 0 ? 'sobra' : 'falta'} ${money(Math.abs(diff))}${ok ? ' (dentro da tolerância)' : ''}`);
+      if (!ok) alerts.push(`${op}: ${diff > 0 ? 'sobra' : 'falta'} ${money(Math.abs(diff))}`);
+      if (x.other_diff) { L.push(`⚠️ Cartão/Pix com diferença de ${money(Math.abs(x.other_diff))}`); alerts.push(`${op}: diferença em cartão/Pix`); }
+    }
+    if (r.problems) alerts.push('problema na leitura do relatório');
+    L.push('');
+    const res = total === 0 ? 'bateu' : `${total > 0 ? 'sobra' : 'falta'} ${money(Math.abs(total))}`;
+    L.push(`*Resultado:* ${alerts.length ? '⚠️' : '✅'} ${res}${alerts.length ? ` · atenção: ${alerts.join('; ')}` : ''}`);
+    return L.join('\n');
+  }
+
+  return { daily, dailyText, weekly, weeklyText, cashDay, cashText };
 }
 
 module.exports = { createRelatorioSocios, money };

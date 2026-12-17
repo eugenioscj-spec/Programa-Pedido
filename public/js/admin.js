@@ -1971,7 +1971,7 @@ async function renderSantanderCard() {
 }
 
 // WhatsApp dos sócios: o mesmo número da consultoria como mais um aparelho conectado; só envia, só para o grupo escolhido.
-const WA = { groups: null, preview: null, tipo: 'diario', data: '', poll: null };
+const WA = { groups: null, preview: null, tipo: 'diario', data: '', poll: null, cxLoja: '', cxData: '', cxPreview: null, dest: 'eu' };
 const WA_STATUS = { conectado: '🟢 Conectado', qr: '🟡 Aguardando a leitura do QR Code', conectando: '🟡 Conectando…', desligado: '⚪ Desligado', erro: '🔴 Erro' };
 async function renderWhatsappCard() {
   const box = $('#whatsapp-card');
@@ -1979,7 +1979,7 @@ async function renderWhatsappCard() {
   const st = await api('/api/admin/integracoes/whatsapp');
   const on = st.status === 'conectado';
   const hours = Array.from({ length: 15 }, (_, i) => i + 6);
-  const kinds = { diario: 'Diário', semanal: 'Semanal', teste: 'Teste (para mim)', manual: 'Manual' };
+  const kinds = { diario: 'Diário', semanal: 'Semanal', teste: 'Teste (para mim)', manual: 'Manual', caixa: 'Caixa' };
   box.innerHTML = `
     <h2 style="margin-top:0">WhatsApp dos sócios</h2>
     <p class="small muted">O mesmo número da consultoria entra aqui como mais um <strong>aparelho conectado</strong> (o WhatsApp aceita até 4).
@@ -2019,6 +2019,30 @@ async function renderWhatsappCard() {
       <div class="field"><label>&nbsp;</label><button class="btn-secondary" id="wa-save-config">Salvar</button></div>
     </div>
     <p class="small muted">Se as vendas do CPlug ainda não chegaram no horário, o sistema espera até as 11h. Nada é enviado duas vezes.</p>` : ''}
+    <h3 style="margin-bottom:4px">Relatório de caixa de uma loja</h3>
+    <div class="row">
+      <div class="field"><label>Loja</label><select id="wa-cx-loja">${st.lojas.map((l) => `<option value="${l.id}" ${String(l.id) === String(WA.cxLoja) ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div>
+      <div class="field"><label>Dia</label><input type="date" id="wa-cx-data" value="${esc(WA.cxData)}" max="${todayLocal()}"></div>
+      <div class="field"><label>&nbsp;</label><button class="btn-secondary" id="wa-cx-preview">Ver prévia</button></div>
+      ${on ? `<div class="field"><label>Enviar para</label><select id="wa-dest">
+          <option value="eu" ${WA.dest === 'eu' ? 'selected' : ''}>O próprio número (teste)</option>
+          ${st.target.id ? `<option value="grupo" ${WA.dest === 'grupo' ? 'selected' : ''}>Grupo: ${esc(st.target.name || '')}</option>` : ''}
+          ${st.contacts.map((c) => `<option value="c:${esc(c.number)}" ${WA.dest === `c:${c.number}` ? 'selected' : ''}>${esc(c.name)} (${esc(c.number)})</option>`).join('')}
+        </select></div>
+        <div class="field"><label>&nbsp;</label><button id="wa-cx-send">Enviar</button></div>` : ''}
+    </div>
+    <p class="small muted">Se o fechamento desse dia ainda não foi lido do CPlug, o sistema busca antes (leva ~1 minuto).</p>
+    ${WA.cxPreview ? `<pre style="white-space:pre-wrap;background:#f6f7f9;border-radius:8px;padding:12px;max-width:520px">${esc(WA.cxPreview)}</pre>` : ''}
+    <h3 style="margin-bottom:4px">Contatos autorizados</h3>
+    <p class="small muted">Números que podem receber relatórios individualmente (além do grupo). Use DDD + número.</p>
+    <div class="table-wrap"><table><tbody>
+      ${st.contacts.map((c, i) => `<tr><td>${esc(c.name)}</td><td>${esc(c.number)}</td><td><button class="btn-secondary btn-sm" data-wa-del="${i}">Remover</button></td></tr>`).join('') || '<tr><td class="muted small">Nenhum contato.</td></tr>'}
+    </tbody></table></div>
+    <div class="row">
+      <div class="field"><label>Nome</label><input id="wa-c-nome" placeholder="Ex.: Eugenio"></div>
+      <div class="field"><label>Número (com DDD)</label><input id="wa-c-num" inputmode="tel" placeholder="(00) 00000-0000"></div>
+      <div class="field"><label>&nbsp;</label><button class="btn-secondary" id="wa-c-add">Adicionar</button></div>
+    </div>
     <h3 style="margin-bottom:4px">Prévia do relatório</h3>
     <div class="row">
       <div class="field"><label>Tipo</label><select id="wa-tipo"><option value="diario" ${WA.tipo === 'diario' ? 'selected' : ''}>Diário</option><option value="semanal" ${WA.tipo === 'semanal' ? 'selected' : ''}>Semanal</option></select></div>
@@ -2029,7 +2053,7 @@ async function renderWhatsappCard() {
     </div>
     ${WA.preview ? `<p class="small muted">Os * viram <strong>negrito</strong> no WhatsApp.</p><pre style="white-space:pre-wrap;background:#f6f7f9;border-radius:8px;padding:12px;max-width:520px">${esc(WA.preview)}</pre>` : ''}
     ${st.history.length ? `<h3 style="margin-bottom:4px">Últimos envios</h3><div class="table-wrap"><table><thead><tr><th>Quando</th><th>Tipo</th><th>Referente a</th><th>Para</th><th>Situação</th></tr></thead><tbody>
-      ${st.history.map((h) => `<tr><td>${esc(fmtDate(h.created_at))}</td><td>${esc(kinds[h.kind] || h.kind)}</td><td>${h.ref ? esc(fmtDate(h.ref, false)) : ''}</td>
+      ${st.history.map((h) => `<tr><td>${esc(fmtDate(h.created_at))}</td><td>${esc(kinds[h.kind] || h.kind)}</td><td>${h.ref ? esc(fmtDate(h.ref.slice(0, 10), false)) : ''}</td>
         <td>${esc(h.target_name || '')}</td><td>${h.status === 'enviado' ? '✅ enviado' : `❌ ${esc(h.error || 'erro')}`}</td></tr>`).join('')}
     </tbody></table></div>` : ''}`;
 
@@ -2059,6 +2083,37 @@ async function renderWhatsappCard() {
   };
   b('#wa-send-me', () => sendTo('eu'));
   b('#wa-send-group', async () => { if (confirm('Enviar este relatório agora no grupo dos sócios?')) await sendTo('grupo'); });
+
+  const cxSel = $('#wa-cx-loja'); if (cxSel) { if (!WA.cxLoja) WA.cxLoja = cxSel.value; cxSel.addEventListener('change', (e) => { WA.cxLoja = e.target.value; WA.cxPreview = null; }); }
+  const cxD = $('#wa-cx-data'); if (cxD) cxD.addEventListener('change', (e) => { WA.cxData = e.target.value; WA.cxPreview = null; });
+  const destEl = $('#wa-dest'); if (destEl) destEl.addEventListener('change', (e) => { WA.dest = e.target.value; });
+  const cxQ = () => { if (!WA.cxData) throw new Error('Escolha o dia.'); return `loja=${WA.cxLoja}&data=${WA.cxData}`; };
+  b('#wa-cx-preview', async () => {
+    const btn = $('#wa-cx-preview'); btn.disabled = true; btn.textContent = 'Lendo o caixa…';
+    try { WA.cxPreview = (await api(`/api/admin/integracoes/whatsapp/caixa?${cxQ()}&buscar=1`)).text; } finally { renderWhatsappCard(); }
+  });
+  b('#wa-cx-send', async () => {
+    cxQ();
+    const dest = WA.dest || 'eu';
+    const body = { loja: WA.cxLoja, data: WA.cxData, para: dest.startsWith('c:') ? 'contato' : dest, numero: dest.startsWith('c:') ? dest.slice(2) : undefined };
+    const btn = $('#wa-cx-send'); btn.disabled = true; btn.textContent = 'Enviando…';
+    try {
+      const r = await api('/api/admin/integracoes/whatsapp/caixa/enviar', { method: 'POST', body });
+      toast(`Relatório de caixa enviado para ${r.to}.`, 'ok');
+      WA.cxPreview = (await api(`/api/admin/integracoes/whatsapp/caixa?${cxQ()}`)).text;
+    } finally { renderWhatsappCard(); }
+  });
+  const saveContacts = (list) => api('/api/admin/integracoes/whatsapp/contatos', { method: 'PUT', body: { contatos: list } });
+  b('#wa-c-add', async () => {
+    const nome = $('#wa-c-nome').value.trim(); const numero = $('#wa-c-num').value.trim();
+    if (!numero) return toast('Informe o número.', 'error');
+    await saveContacts([...st.contacts, { nome, numero }]); toast('Contato adicionado.', 'ok'); renderWhatsappCard();
+  });
+  $$('[data-wa-del]').forEach((el) => el.addEventListener('click', () => guard(async () => {
+    const i = Number(el.dataset.waDel);
+    if (!confirm(`Remover ${st.contacts[i].name}?`)) return;
+    await saveContacts(st.contacts.filter((_, j) => j !== i)); renderWhatsappCard();
+  })));
 
   // enquanto espera o QR Code / a conexão, atualiza sozinho
   if (WA.poll) { clearTimeout(WA.poll); WA.poll = null; }

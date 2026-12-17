@@ -140,12 +140,40 @@ function createWhatsApp(db, { authDir = defaultAuthDir(db), loadLib = () => impo
     setSetting('whatsapp_grupo_nome', id ? (name || id) : null);
   }
 
-  // Envia texto. to = 'grupo' (o grupo escolhido) ou 'eu' (o próprio número, para teste). Nunca para outro destino.
-  async function send(text, { to = 'grupo' } = {}) {
+  // Contatos autorizados (números que o dono cadastrou na tela; ficam só no banco).
+  const normNumber = (n) => { let d = String(n || '').replace(/\D/g, ''); if (d.length === 10 || d.length === 11) d = `55${d}`; return d; };
+  function contacts() {
+    try { return JSON.parse(setting('whatsapp_contatos') || '[]'); } catch { return []; }
+  }
+  function setContacts(list) {
+    const out = [];
+    for (const c of Array.isArray(list) ? list : []) {
+      const number = normNumber(c.number ?? c.numero);
+      if (!number) continue;
+      if (number.length < 12 || number.length > 13) throw new Error(`Número inválido: ${c.number ?? c.numero}. Use DDD + número.`);
+      if (!out.some((x) => x.number === number)) out.push({ name: String(c.name ?? c.nome ?? '').trim().slice(0, 60) || number, number });
+    }
+    setSetting('whatsapp_contatos', JSON.stringify(out.slice(0, 20)));
+    return out;
+  }
+
+  // Envia texto. to = 'grupo' (o grupo escolhido), 'eu' (o próprio número, para teste) ou 'contato' (number = um dos
+  // contatos cadastrados). Nunca para outro destino.
+  async function send(text, { to = 'grupo', number = null } = {}) {
     const s = requireOpen();
     let jid; let name;
     if (to === 'eu') {
       jid = `${st.me.number}@s.whatsapp.net`; name = 'o próprio número';
+    } else if (to === 'contato') {
+      const c = contacts().find((x) => x.number === normNumber(number));
+      if (!c) throw new Error('Esse número não está nos contatos autorizados.');
+      jid = `${c.number}@s.whatsapp.net`; name = c.name;
+      if (s.onWhatsApp) {
+        // o WhatsApp diz o endereço certo (alguns números do Brasil ficam sem o 9 extra)
+        const [hit] = (await s.onWhatsApp(jid)) || [];
+        if (hit && hit.exists === false) throw new Error(`O número de ${c.name} não tem WhatsApp.`);
+        if (hit && hit.jid) jid = hit.jid;
+      }
     } else {
       const t = target();
       if (!t.id) throw new Error('Escolha o grupo dos sócios em Integrações → WhatsApp.');
@@ -156,7 +184,7 @@ function createWhatsApp(db, { authDir = defaultAuthDir(db), loadLib = () => impo
   }
 
   function status() {
-    return { status: st.status, qr: st.qr, me: st.me, error: st.error, since: st.since, session_saved: hasSession(), target: target(), persistent: !!authDir };
+    return { status: st.status, qr: st.qr, me: st.me, error: st.error, since: st.since, session_saved: hasSession(), target: target(), contacts: contacts(), persistent: !!authDir };
   }
 
   // Na partida do servidor: se já existe sessão salva, reconecta sozinho.
@@ -164,7 +192,7 @@ function createWhatsApp(db, { authDir = defaultAuthDir(db), loadLib = () => impo
     if (hasSession()) connect().catch((e) => set({ status: 'erro', error: e.message }));
   }
 
-  return { connect, disconnect, groups, send, status, start, setTarget, target };
+  return { connect, disconnect, groups, send, status, start, setTarget, target, contacts, setContacts, normNumber };
 }
 
 module.exports = { createWhatsApp, defaultAuthDir };

@@ -199,6 +199,11 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     whatsapp_diario/whatsapp_semanal/whatsapp_hora, padrão 8h; espera o CPlug até 11h; não repete; erro tenta de novo em 30 min,
     até 3x), migração 23 (wa_sends). Tela: Integrações → WhatsApp dos sócios (QR Code, grupo, envio automático, prévia, teste).
     Falta: o dono pôr o número no grupo dos sócios, ler o QR, escolher o grupo, testar e ligar o diário.
+    17/12: relatório CURTO de caixa por loja e dia (`relatorioSocios.cashText`: vendas do dia e em dinheiro, por operador esperado ×
+    contado e sobra/falta, caixa sem fechamento, sessão sem dinheiro numa linha, resultado) — tela "Relatório de caixa de uma loja"
+    (busca o fechamento no CPlug se faltar; POST /integracoes/whatsapp/caixa/enviar). Contatos autorizados (settings
+    whatsapp_contatos, números SÓ no banco): o sistema só manda a eles, ao grupo ou ao próprio número. 1º pedido do dono:
+    caixa de 16/12 da Loja 2 para o celular dele (ele cadastra o número na tela).
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e
     alertas, relatório automático de segunda-feira, cópia de segurança fora do Render, feriados no "dia útil".

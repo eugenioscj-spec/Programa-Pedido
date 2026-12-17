@@ -1269,6 +1269,7 @@ function createApp(db, { testMode = false, whatsappLib = null } = {}) {
       ...st, qr: undefined, qr_image: qrImage,
       config: { diario: waSetting('whatsapp_diario', '0') === '1', semanal: waSetting('whatsapp_semanal', '0') === '1', hora: Number(waSetting('whatsapp_hora', '8')) },
       history: waRotina.history(20),
+      lojas: db.prepare("SELECT id, name FROM locations WHERE kind = 'loja' AND active = 1 ORDER BY name").all(),
     });
   });
   admin.post('/integracoes/whatsapp/conectar', async (req, res) => {
@@ -1310,6 +1311,39 @@ function createApp(db, { testMode = false, whatsappLib = null } = {}) {
     }
     return data || require('./time').addDays(today, -1);
   };
+  admin.put('/integracoes/whatsapp/contatos', (req, res) => {
+    try { res.json({ contacts: whatsapp.setContacts(req.body?.contatos) }); } catch (e) { throw new BusinessError(e.message); }
+  });
+  // Relatório curto do caixa de uma loja num dia (lê o fechamento do CPlug se ainda não tiver sido lido)
+  const cashLojaDia = (q) => {
+    const data = String(q.data || '');
+    if (!require('./time').isDate(data)) throw new BusinessError('Escolha o dia.');
+    if (data >= require('./time').localDate()) throw new BusinessError('O caixa só é lido depois que o dia termina.');
+    return { data, loja: Number(q.loja) };
+  };
+  const cashText = (loja, data) => { try { return relatorioSocios.cashText(data, loja); } catch (e) { throw new BusinessError(e.message); } };
+  async function ensureCash(loja, data) {
+    let r; try { r = relatorioSocios.cashDay(data, loja); } catch (e) { throw new BusinessError(e.message); }
+    if (r.found) return false;
+    const run = await sync.runCash([data], 'manual');
+    if (run && run.busy) throw new BusinessError('Já existe uma busca do CPlug em andamento. Tente de novo em 1 minuto.');
+    return true;
+  }
+  admin.get('/integracoes/whatsapp/caixa', async (req, res) => {
+    const { data, loja } = cashLojaDia(req.query);
+    const fetched = req.query.buscar === '1' ? await ensureCash(loja, data) : false;
+    res.json({ text: cashText(loja, data), found: relatorioSocios.cashDay(data, loja).found, fetched });
+  });
+  admin.post('/integracoes/whatsapp/caixa/enviar', async (req, res) => {
+    const b = req.body || {};
+    const { data, loja } = cashLojaDia(b);
+    await ensureCash(loja, data);
+    if (!relatorioSocios.cashDay(data, loja).found) throw new BusinessError('Não consegui ler o caixa desse dia no CPlug (veja Lojas → Caixas).');
+    const to = ['grupo', 'contato'].includes(b.para) ? b.para : 'eu';
+    const r = await waRotina.send({ kind: 'caixa', ref: `${data}#${loja}`, text: cashText(loja, data), to, number: b.numero, user: req.admin.name });
+    if (!r.ok) throw new BusinessError(r.error);
+    res.json(r);
+  });
   admin.get('/integracoes/whatsapp/previa', (req, res) => {
     const tipo = req.query.tipo === 'semanal' ? 'semanal' : 'diario';
     const ref = waRef(tipo, req.query.data);
