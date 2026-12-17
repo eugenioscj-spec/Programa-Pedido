@@ -306,7 +306,7 @@ function createRelatorioSocios(db, { analytics = null, conciliacao = null } = {}
     const chains = Object.fromEntries(Object.entries(byOp).map(([o, list]) => [o, drawerChain(list, { tol })]));
     // ontem: o que ficou na gaveta de cada operador no fim do dia (só para comparar com o reforço de hoje)
     let yEnd = {};
-    if (!partial && r.loja.store_id) {
+    if (r.loja.store_id) {
       const y = T.addDays(date, -1);
       const ys = db.prepare('SELECT operator, opened_at, closed_at, cash_registered_cents, cash_informed_cents FROM cplug_cash_sessions WHERE store_id = ? AND date = ?').all(r.loja.store_id, y);
       const g = {}; for (const x of ys) (g[opName(x.operator)] = g[opName(x.operator)] || []).push(x);
@@ -321,9 +321,18 @@ function createRelatorioSocios(db, { analytics = null, conciliacao = null } = {}
       const c = ctlCx(o);
       if (c && (ctl.caixas.some((k) => k.inicial || k.reforcos))) start[o] = { value: c.inicial + c.reforcos, sang: c.sangrias, src: 'controle' };
     }
-    if (!partial && cashOps.length === 1 && !start[cashOps[0][0]] && r.sales !== null) {
-      const [o, ch] = cashOps[0];
-      if (ch.sessions.every((x) => x.closed_at)) start[o] = { value: ch.net - r.pay.dinheiro, sang: 0, src: 'calc' };
+    // Sem o controle lançado: o CPlug NÃO guarda o reforço digitado na abertura (o PDF só traz o total esperado).
+    // Reforço total do dia = dinheiro que entrou pelas sessões (registrado, inclusive caixa aberto) − vendas em dinheiro do CPlug.
+    // Por operador: o que ficou na gaveta dele ontem; o operador que sobrar sem valor recebe a diferença.
+    const netAll = (ch) => ch.sessions.filter((x) => x.cash_registered_cents != null).reduce((a, x) => a + x.cash_registered_cents - (x.mode === 'com_reforco' ? x.reforco : 0), 0);
+    let startTotal = null; let startMismatch = null;
+    if (!Object.keys(start).length && cashOps.length && r.sales !== null) {
+      startTotal = cashOps.reduce((a, [, ch]) => a + netAll(ch), 0) - r.pay.dinheiro;
+      const unknown = [];
+      for (const [o] of cashOps) { if (yEnd[o]) start[o] = { value: yEnd[o].cnt, sang: 0, src: 'ontem' }; else unknown.push(o); }
+      const knownSum = cashOps.filter(([o]) => start[o]).reduce((a, [o]) => a + start[o].value, 0);
+      if (unknown.length === 1) start[unknown[0]] = { value: startTotal - knownSum, sang: 0, src: 'calc' };
+      else if (!unknown.length && Math.abs(knownSum - startTotal) > tol) startMismatch = { ontem: knownSum, calc: startTotal };
     }
     const anyCash = cashOps.length > 0;
     if (anyCash) {
@@ -336,7 +345,7 @@ function createRelatorioSocios(db, { analytics = null, conciliacao = null } = {}
           const isOpen = !x.closed_at;
           let ref = null; let refTxt = '—'; let refTone = null; let v = null;
           if (x.mode === 'inicio' && first) {
-            if (st) { ref = st.value; refTxt = `${money(ref)}${st.src === 'calc' ? ' *' : ''}`; if (ref < 0) refTone = 'bad'; }
+            if (st) { ref = st.value; refTxt = `${money(ref)}${st.src === 'calc' ? ' *' : st.src === 'ontem' ? ' (ontem)' : ''}`; if (ref < 0) refTone = 'bad'; if (st.src === 'ontem' && startMismatch) refTone = 'warn'; }
           } else if (x.mode === 'sem_reforco') { ref = 0; refTxt = x.carried > 0 ? 'não fez (R$ 0,00)' : 'R$ 0,00'; refTone = x.carried > 0 ? 'warn' : null; }
           else if (x.mode === 'com_reforco') { ref = x.reforco; refTxt = `${money(ref)} (gaveta)`; }
           const sang = x.mode === 'inicio' && first && st ? st.sang : 0;
@@ -353,12 +362,14 @@ function createRelatorioSocios(db, { analytics = null, conciliacao = null } = {}
       }
       const sangCol = Object.values(start).some((x) => x.sang);
       const tot = gavetas.length ? {
-        cells: ['Na gaveta no fim do dia', '', gavetas.every((g) => g.vendas !== null) ? money(gavetas.reduce((a, g) => a + g.vendas, 0)) : '—', money(gavetas.reduce((a, g) => a + g.end.cnt - g.diff, 0)),
+        cells: ['Na gaveta no fim do dia', cashOps.every(([o]) => start[o]) ? money(cashOps.reduce((a, [o]) => a + start[o].value, 0)) : startTotal !== null ? `${money(startTotal)} *` : '',
+          gavetas.every((g) => g.vendas !== null) ? money(gavetas.reduce((a, g) => a + g.vendas, 0)) : startTotal !== null ? money(r.pay.dinheiro) : '—', money(gavetas.reduce((a, g) => a + g.end.cnt - g.diff, 0)),
           money(gavetas.reduce((a, g) => a + g.end.cnt, 0)), (() => { const d = gavetas.reduce((a, g) => a + g.diff, 0); return d === 0 ? 'bateu' : signed(d); })(), money(gavetas.reduce((a, g) => a + g.end.cnt, 0))],
         tones: [null, null, null, null, null, Math.abs(gavetas.reduce((a, g) => a + g.diff, 0)) <= tol ? 'ok' : 'warn', null] } : null;
       const notes = ['Reforço = dinheiro que já estava na gaveta ao abrir. Soma = reforço + vendas em dinheiro' + (sangCol ? ' − sangrias' : '') + ' (o esperado do CPlug). Informado = o que o operador contou.',
         'Reabriu sem reforço: o operador informa só o novo; na gaveta fica o fechamento anterior + o novo.'];
-      if (Object.values(start).some((x) => x.src === 'calc')) notes.push('* Reforço calculado: soma do CPlug − vendas em dinheiro do dia (sem sangria lançada). Lance o saldo inicial em Lojas → Caixa e cofre para ficar exato.');
+      if (Object.values(start).some((x) => x.src === 'ontem')) notes.push('(ontem) = o que ficou na gaveta do operador ontem.');
+      if (startTotal !== null) notes.push('* Calculado: o CPlug não guarda o reforço digitado; reforço do dia = soma do CPlug − vendas em dinheiro do dia (sem sangria lançada). Lance o saldo inicial em Lojas → Caixa e cofre para ficar exato.');
       money_ = { type: 'table', title: 'Dinheiro na gaveta', columns: [{ label: 'Caixa · horário' }, { label: 'Reforço', align: 'right' }, { label: '+ Vendas dinheiro', align: 'right' }, { label: '= Soma', align: 'right' },
         { label: 'Informado', align: 'right' }, { label: 'Diferença', align: 'right' }, { label: 'Na gaveta', align: 'right' }], rows, total: tot, note: notes.join(' ') };
       // saldo final de cada caixa (= reforço de amanhã) e cofre
@@ -381,12 +392,17 @@ function createRelatorioSocios(db, { analytics = null, conciliacao = null } = {}
       }
       for (const [o] of cashOps) {
         const st = start[o]; const y = yEnd[o];
-        if (!st || !y || ctl) continue;
+        if (!st || !y || ctl || st.src !== 'calc') continue;
         const d = st.value - y.cnt;
         if (Math.abs(d) <= tol) add('ok', `${o}: reforço de hoje (${money(st.value)}) = o que ficou na gaveta ontem.`);
         else if (d < 0) add('info', `${o}: reforço de hoje ${money(st.value)}, ontem ficaram ${money(y.cnt)} na gaveta: saíram ${money(-d)} (cofre/depósito?).`);
         else add('warn', `${o}: reforço de hoje ${money(st.value)} é maior que o que ficou na gaveta ontem (${money(y.cnt)}): entraram ${money(d)} sem registro.`);
       }
+      if (startMismatch) {
+        const d = startMismatch.calc - startMismatch.ontem;
+        add(d < 0 ? 'info' : 'warn', `Reforço do dia pelo CPlug ${money(startMismatch.calc)} × gaveta de ontem ${money(startMismatch.ontem)}: ${d < 0 ? `saíram ${money(-d)} das gavetas entre ontem e hoje (cofre/depósito?)` : `entraram ${money(d)} sem registro`}.`);
+      } else if (startTotal !== null && cashOps.every(([o]) => start[o] && start[o].src === 'ontem')) add('ok', `Reforço do dia (${money(startTotal)}) = o que ficou na gaveta ontem.`);
+      else if (startTotal !== null && cashOps.some(([o]) => !start[o])) add('info', `Reforço do dia (todos os caixas): ${money(startTotal)}, calculado pelo CPlug. Para ver por caixa, lance o saldo inicial em Lojas → Caixa e cofre.`);
       for (const [o] of cashOps) if (start[o] && start[o].value < 0) add('warn', `${o}: o reforço calculado deu negativo: falta lançar sangria ou há venda em dinheiro fora deste caixa.`);
     }
 
@@ -419,7 +435,7 @@ function createRelatorioSocios(db, { analytics = null, conciliacao = null } = {}
       const sang = ctl.caixas.reduce((a, c) => a + c.sangrias + c.recolhido, 0);
       add('info', sang ? `Sangrias e recolhimentos ao cofre no dia: ${money(sang)}.` : 'Nenhuma sangria lançada no dia.');
       for (const a of ctl.alerts.filter((t) => /não está ligado|negativo|cofre/i.test(t))) add('warn', a);
-    } else if (!partial && closed.length) add('info', 'Saldo inicial e sangrias não lançados em Lojas → Caixa e cofre: não dá para separar troco, vendas em dinheiro e sangrias.');
+    } else if (!partial && closed.length) add('info', startTotal !== null ? 'Sangrias não lançadas em Lojas → Caixa e cofre: o reforço calculado supõe que não houve sangria no dia.' : 'Saldo inicial e sangrias não lançados em Lojas → Caixa e cofre: não dá para separar troco, vendas em dinheiro e sangrias.');
     for (const x of ses.filter((s) => !s.closed_at && !partial)) add('bad', `${x.operator} abriu às ${hm(x.opened_at)} e não fechou o caixa.`);
     for (const x of ses.filter((s) => s.reopen !== undefined)) add('warn', `${x.operator} fechou e reabriu o caixa ${x.reopen < 60 ? `${x.reopen} s` : `${Math.round(x.reopen / 60)} min`} depois (${hm(x.opened_at)}): recontagem ou erro no fechamento?`);
     const canc = ses.reduce((a, x) => a + ((x.rows.cancelado || {}).total || 0), 0);

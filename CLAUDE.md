@@ -227,6 +227,9 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     cofre). Reforço da 1ª sessão: controle lançado; senão, com um só operador com dinheiro, CALCULADO = soma do CPlug − vendas
     em dinheiro do dia (marcado *). Checagens: reabriu sem reforço (info, mostra a soma), reforço de hoje × gaveta de ontem.
     cash-control.report usa a corrente (contado = fim da gaveta; vendas = entradas das sessões − inicial − reforços + sangrias).
+    17/12: o CPlug NÃO guarda o reforço digitado na abertura (o PDF só traz o esperado). Sem o Caixa e cofre lançado: reforço
+    do DIA = entradas das sessões (inclusive caixa aberto) − vendas em dinheiro do CPlug; por operador = gaveta dele ontem
+    "(ontem)" e o que sobrar sem valor recebe a diferença "*"; tudo de ontem e ≠ calculado → aviso (saiu/entrou dinheiro).
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e
     alertas, relatório automático de segunda-feira, cópia de segurança fora do Render, feriados no "dia útil".
