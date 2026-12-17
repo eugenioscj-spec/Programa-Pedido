@@ -19,11 +19,13 @@
   },
   "license": "UNLICENSED",
   "dependencies": {
+    "@whiskeysockets/baileys": "7.0.2",
     "better-sqlite3": "^12.11.1",
     "exceljs": "^4.4.0",
     "express": "^5.3.0",
     "node-forge": "^1.4.4",
     "pdfkit": "^0.17.2",
+    "qrcode": "1.5.4",
     "ssh2": "^1.17.0",
     "unpdf": "^3.1.0",
     "yaml": "^2.9.1"

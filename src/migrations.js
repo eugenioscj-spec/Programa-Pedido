@@ -1156,6 +1156,27 @@ const MIGRATIONS = [
       }
     },
   },
+  {
+    version: 23,
+    name: 'WhatsApp dos sócios: registro das mensagens enviadas (relatório diário/semanal)',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS wa_sends (
+          id INTEGER PRIMARY KEY,
+          kind TEXT NOT NULL,            -- diario | semanal | teste | manual
+          ref TEXT,                      -- dia (ou 1º dia da semana) a que o relatório se refere
+          target TEXT NOT NULL,          -- grupo (jid) ou o próprio número
+          target_name TEXT,
+          status TEXT NOT NULL,          -- enviado | erro
+          text TEXT,
+          error TEXT,
+          created_by TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_wa_sends_kind_ref ON wa_sends (kind, ref);
+      `);
+    },
+  },
 ];
 
 const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

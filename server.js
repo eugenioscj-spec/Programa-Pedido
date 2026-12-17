@@ -55,6 +55,9 @@ app.locals.itauSync.start();
 app.locals.redeSync.start();
 app.locals.santanderSync.start();
 app.locals.getnetSync.start();
+// WhatsApp dos sócios: reconecta se já estiver pareado e liga o envio do relatório.
+app.locals.whatsapp.start();
+app.locals.waRotina.start();
 
 const server = app.listen(PORT, () => {
   console.log(`Oggi Pedidos B2B rodando em http://localhost:${PORT}`);

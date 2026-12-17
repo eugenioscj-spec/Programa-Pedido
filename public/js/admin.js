@@ -1755,7 +1755,9 @@ async function renderIntegrations() {
     <div class="card" id="rede-card"><div class="empty">Carregando…</div></div>
     <div class="card" id="itau-card"><div class="empty">Carregando…</div></div>
     <div class="card" id="santander-card"><div class="empty">Carregando…</div></div>
-    <div class="card" id="getnet-card"><div class="empty">Carregando…</div></div>`;
+    <div class="card" id="getnet-card"><div class="empty">Carregando…</div></div>
+    <div class="card" id="whatsapp-card"><div class="empty">Carregando…</div></div>`;
+  renderWhatsappCard();
   renderRedeCard();
   renderItauCard();
   renderSantanderCard();
@@ -1966,6 +1968,101 @@ async function renderSantanderCard() {
     }
     renderSantanderCard();
   }));
+}
+
+// WhatsApp dos sócios: o mesmo número da consultoria como mais um aparelho conectado; só envia, só para o grupo escolhido.
+const WA = { groups: null, preview: null, tipo: 'diario', data: '', poll: null };
+const WA_STATUS = { conectado: '🟢 Conectado', qr: '🟡 Aguardando a leitura do QR Code', conectando: '🟡 Conectando…', desligado: '⚪ Desligado', erro: '🔴 Erro' };
+async function renderWhatsappCard() {
+  const box = $('#whatsapp-card');
+  if (!box) { if (WA.poll) { clearTimeout(WA.poll); WA.poll = null; } return; }
+  const st = await api('/api/admin/integracoes/whatsapp');
+  const on = st.status === 'conectado';
+  const hours = Array.from({ length: 15 }, (_, i) => i + 6);
+  const kinds = { diario: 'Diário', semanal: 'Semanal', teste: 'Teste (para mim)', manual: 'Manual' };
+  box.innerHTML = `
+    <h2 style="margin-top:0">WhatsApp dos sócios</h2>
+    <p class="small muted">O mesmo número da consultoria entra aqui como mais um <strong>aparelho conectado</strong> (o WhatsApp aceita até 4).
+      O sistema <strong>só envia</strong> mensagens, e só para o grupo escolhido abaixo. Não lê as conversas.</p>
+    <p><strong>${WA_STATUS[st.status] || esc(st.status)}</strong>${on && st.me ? ` — número ${esc(st.me.number)}${st.me.name ? ` (${esc(st.me.name)})` : ''}` : ''}</p>
+    ${st.error ? `<p class="small" style="color:#b45309">${esc(st.error)}</p>` : ''}
+    ${!st.persistent ? '<p class="small" style="color:#b91c1c">Sem disco permanente: a conexão não fica guardada.</p>' : ''}
+    ${st.qr_image ? `<div class="row" style="align-items:flex-start;gap:18px">
+        <img src="${st.qr_image}" alt="QR Code do WhatsApp" style="width:240px;height:240px;border:1px solid #ddd;border-radius:8px">
+        <ol class="small" style="max-width:420px">
+          <li>No celular do número, abra o <strong>WhatsApp</strong>.</li>
+          <li>Toque em <strong>⋮</strong> (Android) ou <strong>Configurações</strong> (iPhone) → <strong>Aparelhos conectados</strong>.</li>
+          <li>Toque em <strong>Conectar um aparelho</strong> e aponte a câmera para este código.</li>
+          <li>O código muda a cada ~20 segundos; a tela atualiza sozinha.</li>
+        </ol></div>` : ''}
+    <div class="row">
+      ${!on && st.status !== 'qr' ? '<button id="wa-connect">Conectar (mostrar QR Code)</button>' : ''}
+      ${on || st.session_saved || st.status === 'qr' ? '<button class="btn-secondary" id="wa-disconnect">Desconectar</button>' : ''}
+    </div>
+    ${on ? `
+    <h3 style="margin-bottom:4px">Grupo dos sócios</h3>
+    <div class="row">
+      <div class="field grow"><label>Grupo</label><select id="wa-group">
+        ${st.target.id && !(WA.groups || []).some((g) => g.id === st.target.id) ? `<option value="${esc(st.target.id)}">${esc(st.target.name || st.target.id)}</option>` : ''}
+        ${!st.target.id ? '<option value="">— escolha —</option>' : ''}
+        ${(WA.groups || []).map((g) => `<option value="${esc(g.id)}" ${g.id === st.target.id ? 'selected' : ''}>${esc(g.name)} (${g.size})</option>`).join('')}
+      </select></div>
+      <div class="field"><label>&nbsp;</label><button class="btn-secondary" id="wa-load-groups">${WA.groups ? 'Atualizar lista' : 'Carregar grupos'}</button></div>
+      <div class="field"><label>&nbsp;</label><button id="wa-save-group">Salvar grupo</button></div>
+    </div>
+    <p class="small muted">O grupo só aparece depois que o número for adicionado a ele.</p>
+    <h3 style="margin-bottom:4px">Envio automático</h3>
+    <div class="row">
+      <label class="small"><input type="checkbox" id="wa-diario" ${st.config.diario ? 'checked' : ''}> Relatório diário (vendas do dia anterior)</label>
+      <label class="small"><input type="checkbox" id="wa-semanal" ${st.config.semanal ? 'checked' : ''}> Resumo da semana (às segundas)</label>
+      <div class="field"><label>Horário</label><select id="wa-hora">${hours.map((h) => `<option value="${h}" ${h === st.config.hora ? 'selected' : ''}>${h}h</option>`).join('')}</select></div>
+      <div class="field"><label>&nbsp;</label><button class="btn-secondary" id="wa-save-config">Salvar</button></div>
+    </div>
+    <p class="small muted">Se as vendas do CPlug ainda não chegaram no horário, o sistema espera até as 11h. Nada é enviado duas vezes.</p>` : ''}
+    <h3 style="margin-bottom:4px">Prévia do relatório</h3>
+    <div class="row">
+      <div class="field"><label>Tipo</label><select id="wa-tipo"><option value="diario" ${WA.tipo === 'diario' ? 'selected' : ''}>Diário</option><option value="semanal" ${WA.tipo === 'semanal' ? 'selected' : ''}>Semanal</option></select></div>
+      <div class="field"><label>${WA.tipo === 'semanal' ? 'Segunda-feira da semana' : 'Dia'} (vazio = o último)</label><input type="date" id="wa-data" value="${esc(WA.data)}"></div>
+      <div class="field"><label>&nbsp;</label><button class="btn-secondary" id="wa-preview">Ver prévia</button></div>
+      ${on ? `<div class="field"><label>&nbsp;</label><button class="btn-secondary" id="wa-send-me">Enviar teste para mim</button></div>
+      <div class="field"><label>&nbsp;</label><button id="wa-send-group" ${st.target.id ? '' : 'disabled'}>Enviar no grupo agora</button></div>` : ''}
+    </div>
+    ${WA.preview ? `<p class="small muted">Os * viram <strong>negrito</strong> no WhatsApp.</p><pre style="white-space:pre-wrap;background:#f6f7f9;border-radius:8px;padding:12px;max-width:520px">${esc(WA.preview)}</pre>` : ''}
+    ${st.history.length ? `<h3 style="margin-bottom:4px">Últimos envios</h3><div class="table-wrap"><table><thead><tr><th>Quando</th><th>Tipo</th><th>Referente a</th><th>Para</th><th>Situação</th></tr></thead><tbody>
+      ${st.history.map((h) => `<tr><td>${esc(fmtDate(h.created_at))}</td><td>${esc(kinds[h.kind] || h.kind)}</td><td>${h.ref ? esc(fmtDate(h.ref, false)) : ''}</td>
+        <td>${esc(h.target_name || '')}</td><td>${h.status === 'enviado' ? '✅ enviado' : `❌ ${esc(h.error || 'erro')}`}</td></tr>`).join('')}
+    </tbody></table></div>` : ''}`;
+
+  const b = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', () => guard(fn)); };
+  b('#wa-connect', async () => { $('#wa-connect').disabled = true; await api('/api/admin/integracoes/whatsapp/conectar', { method: 'POST', body: {} }); renderWhatsappCard(); });
+  b('#wa-disconnect', async () => {
+    if (!confirm('Desconectar o WhatsApp deste sistema? (o celular e a consultoria continuam normais)')) return;
+    await api('/api/admin/integracoes/whatsapp/desconectar', { method: 'POST', body: {} }); WA.groups = null; renderWhatsappCard();
+  });
+  b('#wa-load-groups', async () => { WA.groups = (await api(`/api/admin/integracoes/whatsapp/grupos${WA.groups ? '?refresh=1' : ''}`)).groups; renderWhatsappCard(); });
+  b('#wa-save-group', async () => {
+    const sel = $('#wa-group'); if (!sel.value) return toast('Escolha o grupo.', 'error');
+    await api('/api/admin/integracoes/whatsapp/config', { method: 'PUT', body: { grupo_id: sel.value, grupo_nome: sel.selectedOptions[0].textContent.replace(/ \(\d+\)$/, '') } });
+    toast('Grupo salvo.', 'ok'); renderWhatsappCard();
+  });
+  b('#wa-save-config', async () => {
+    await api('/api/admin/integracoes/whatsapp/config', { method: 'PUT', body: { diario: $('#wa-diario').checked, semanal: $('#wa-semanal').checked, hora: Number($('#wa-hora').value) } });
+    toast('Envio automático salvo.', 'ok'); renderWhatsappCard();
+  });
+  const tipoEl = $('#wa-tipo'); if (tipoEl) tipoEl.addEventListener('change', (e) => { WA.tipo = e.target.value; WA.preview = null; renderWhatsappCard(); });
+  const dataEl = $('#wa-data'); if (dataEl) dataEl.addEventListener('change', (e) => { WA.data = e.target.value; });
+  const q = () => `tipo=${WA.tipo}${WA.data ? `&data=${WA.data}` : ''}`;
+  b('#wa-preview', async () => { WA.preview = (await api(`/api/admin/integracoes/whatsapp/previa?${q()}`)).text; renderWhatsappCard(); });
+  const sendTo = async (para) => {
+    const r = await api('/api/admin/integracoes/whatsapp/enviar', { method: 'POST', body: { tipo: WA.tipo, data: WA.data || undefined, para } });
+    toast(`Enviado para ${r.to}.`, 'ok'); renderWhatsappCard();
+  };
+  b('#wa-send-me', () => sendTo('eu'));
+  b('#wa-send-group', async () => { if (confirm('Enviar este relatório agora no grupo dos sócios?')) await sendTo('grupo'); });
+
+  // enquanto espera o QR Code / a conexão, atualiza sozinho
+  if (WA.poll) { clearTimeout(WA.poll); WA.poll = null; }
+  if (['qr', 'conectando'].includes(st.status)) WA.poll = setTimeout(() => renderWhatsappCard().catch(() => {}), 3000);
 }
 
 // Getnet: Extrato Eletrônico (arquivo TXT diário com vendas e pagamentos das duas lojas).

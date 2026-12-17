@@ -76,7 +76,7 @@ async function readXlsxRows(base64) {
   return rows;
 }
 
-function createApp(db, { testMode = false } = {}) {
+function createApp(db, { testMode = false, whatsappLib = null } = {}) {
   const app = express();
   const sessions = createSessionStore(db);
   const inv = createInventory(db);
@@ -101,6 +101,12 @@ function createApp(db, { testMode = false } = {}) {
   const conciliacao = require('./conciliacao').createConciliacao(db);
   const stores = require('./stores').createStores(db, accounts);
   const executive = require('./executive').createExecutive(db, { analytics, accounts, cashflow, conciliacao });
+  // WhatsApp dos sócios (conexão própria; o server.js liga a reconexão e a rotina, os testes não)
+  const whatsapp = require('./whatsapp').createWhatsApp(db, whatsappLib ? { loadLib: async () => whatsappLib, authDir: whatsappLib.authDir } : {});
+  const relatorioSocios = require('./relatorio-socios').createRelatorioSocios(db, { analytics, conciliacao });
+  const waRotina = require('./whatsapp-rotina').createWhatsAppRotina(db, { wa: whatsapp, relatorio: relatorioSocios });
+  app.locals.whatsapp = whatsapp;
+  app.locals.waRotina = waRotina;
   const holidays = require('./holidays');
   try { holidays.setExtras(JSON.parse(db.prepare("SELECT value FROM settings WHERE key = 'feriados_extras'").get()?.value || '[]')); } catch { holidays.setExtras([]); }
   const finance = createFinance(db, reports, { bankOpening: () => bank.openingTotal() });
@@ -1250,6 +1256,73 @@ function createApp(db, { testMode = false } = {}) {
       try { return getnetEE.importFile({ name, buffer: Buffer.from(String(f.data || ''), 'base64'), user: req.admin.name }); } catch (e) { return { file: name, error: e.message }; }
     });
     res.json({ results });
+  });
+
+  // ---------- admin: WhatsApp dos sócios (só envia, só para o grupo escolhido) ----------
+  const waSetting = (k, d) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? d;
+  const waSet = (k, v) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, String(v));
+  admin.get('/integracoes/whatsapp', async (req, res) => {
+    const st = whatsapp.status();
+    let qrImage = null;
+    if (st.qr) qrImage = await require('qrcode').toDataURL(st.qr, { margin: 1, width: 280 });
+    res.json({
+      ...st, qr: undefined, qr_image: qrImage,
+      config: { diario: waSetting('whatsapp_diario', '0') === '1', semanal: waSetting('whatsapp_semanal', '0') === '1', hora: Number(waSetting('whatsapp_hora', '8')) },
+      history: waRotina.history(20),
+    });
+  });
+  admin.post('/integracoes/whatsapp/conectar', async (req, res) => {
+    await whatsapp.connect();
+    // espera um pouco o QR Code (ou a reconexão) para a tela já mostrar
+    for (let i = 0; i < 16 && ['conectando'].includes(whatsapp.status().status); i += 1) await new Promise((r) => setTimeout(r, 500));
+    res.json({ status: whatsapp.status().status });
+  });
+  admin.post('/integracoes/whatsapp/desconectar', async (req, res) => { await whatsapp.disconnect(); res.json({ ok: true }); });
+  admin.get('/integracoes/whatsapp/grupos', async (req, res) => {
+    try { res.json({ groups: await whatsapp.groups({ refresh: req.query.refresh === '1' }) }); } catch (e) { throw new BusinessError(e.message); }
+  });
+  admin.put('/integracoes/whatsapp/config', (req, res) => {
+    const b = req.body || {};
+    if (b.grupo_id !== undefined) {
+      try { whatsapp.setTarget(b.grupo_id ? String(b.grupo_id) : null, U.cleanText(b.grupo_nome, 120)); } catch (e) { throw new BusinessError(e.message); }
+    }
+    if (b.diario !== undefined) waSet('whatsapp_diario', b.diario ? '1' : '0');
+    if (b.semanal !== undefined) waSet('whatsapp_semanal', b.semanal ? '1' : '0');
+    if (b.hora !== undefined) {
+      const h = Number(b.hora);
+      if (!Number.isInteger(h) || h < 6 || h > 20) throw new BusinessError('Horário entre 6 e 20 horas.');
+      waSet('whatsapp_hora', h);
+    }
+    res.json({ ok: true, target: whatsapp.target() });
+  });
+  const waText = (tipo, data) => {
+    try {
+      if (tipo === 'semanal') return relatorioSocios.weeklyText(data);
+      return relatorioSocios.dailyText(data);
+    } catch (e) { throw new BusinessError(e.message); }
+  };
+  const waRef = (tipo, data) => {
+    const today = require('./time').localDate();
+    if (tipo === 'semanal') {
+      if (data) return data;
+      const dow = new Date(`${today}T12:00:00Z`).getUTCDay();
+      return require('./time').addDays(today, -((dow + 6) % 7) - 7); // segunda da semana passada
+    }
+    return data || require('./time').addDays(today, -1);
+  };
+  admin.get('/integracoes/whatsapp/previa', (req, res) => {
+    const tipo = req.query.tipo === 'semanal' ? 'semanal' : 'diario';
+    const ref = waRef(tipo, req.query.data);
+    res.json({ tipo, ref, text: waText(tipo, ref) });
+  });
+  admin.post('/integracoes/whatsapp/enviar', async (req, res) => {
+    const b = req.body || {};
+    const tipo = b.tipo === 'semanal' ? 'semanal' : 'diario';
+    const ref = waRef(tipo, b.data);
+    const to = b.para === 'grupo' ? 'grupo' : 'eu';
+    const r = await waRotina.send({ kind: to === 'eu' ? 'teste' : tipo, ref, text: waText(tipo, ref), to, user: req.admin.name });
+    if (!r.ok) throw new BusinessError(r.error);
+    res.json(r);
   });
 
   // ---------- admin: Rede — rotina diária (guarda as vendas) ----------

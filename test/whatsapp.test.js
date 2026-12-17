@@ -1,0 +1,223 @@
+'use strict';
+
+// WhatsApp dos sócios: conexão (com um WhatsApp de mentira), relatório diário/semanal e rotina de envio.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { EventEmitter } = require('events');
+const { openDatabase } = require('../src/db');
+const { createWhatsApp } = require('../src/whatsapp');
+const { createRelatorioSocios } = require('../src/relatorio-socios');
+const { createWhatsAppRotina } = require('../src/whatsapp-rotina');
+
+function fakeLib() {
+  const sent = []; const sockets = [];
+  const lib = {
+    sent, sockets,
+    DisconnectReason: { loggedOut: 401 },
+    Browsers: { ubuntu: (n) => [n, 'Chrome', '1'] },
+    async useMultiFileAuthState(dir) {
+      const f = path.join(dir, 'creds.json');
+      const creds = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : { noiseKey: 'x' };
+      return { state: { creds, keys: {} }, saveCreds: async () => fs.writeFileSync(f, JSON.stringify(creds)) };
+    },
+    makeWASocket(opts) {
+      const s = {
+        ev: new EventEmitter(), user: null, opts,
+        async sendMessage(jid, m) { sent.push({ jid, text: m.text }); },
+        async groupFetchAllParticipating() { return { 'g1@g.us': { id: 'g1@g.us', subject: 'Sócios Oggi', participants: [1, 2, 3] }, 'g2@g.us': { id: 'g2@g.us', subject: 'Família', participants: [1] } }; },
+        async logout() { s.loggedOut = true; }, end() {},
+      };
+      sockets.push(s);
+      return s;
+    },
+  };
+  lib.last = () => sockets[sockets.length - 1];
+  lib.qr = () => lib.last().ev.emit('connection.update', { qr: '2@codigo-de-teste' });
+  lib.pair = async () => {
+    const s = lib.last();
+    s.opts.auth.creds.me = { id: '5566999990000:3@s.whatsapp.net' };
+    await s.opts.auth && s.ev.listeners('creds.update')[0]();
+    s.user = { id: '5566999990000:3@s.whatsapp.net', name: 'ESCJ' };
+    s.ev.emit('connection.update', { connection: 'open' });
+  };
+  return lib;
+}
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'wa-teste-'));
+const tick = () => new Promise((r) => setImmediate(r));
+
+test('WhatsApp: QR Code → conectado → grupos → envia só ao grupo escolhido (ou ao próprio número)', async () => {
+  const db = openDatabase(':memory:');
+  const lib = fakeLib(); const dir = path.join(tmp(), 'auth');
+  const wa = createWhatsApp(db, { loadLib: async () => lib, authDir: dir });
+  assert.equal(wa.status().status, 'desligado');
+  await wa.connect();
+  assert.equal(wa.status().status, 'conectando');
+  lib.qr();
+  assert.equal(wa.status().status, 'qr');
+  assert.ok(wa.status().qr);
+  await assert.rejects(() => wa.send('oi'), /não está conectado/);
+  await lib.pair();
+  const st = wa.status();
+  assert.equal(st.status, 'conectado');
+  assert.equal(st.me.number, '5566999990000');
+  assert.equal(st.session_saved, true);
+  const groups = await wa.groups();
+  assert.deepEqual(groups.map((g) => g.name), ['Família', 'Sócios Oggi']);
+  await assert.rejects(() => wa.send('oi'), /Escolha o grupo/);
+  assert.throws(() => wa.setTarget('5566999990000@s.whatsapp.net', 'alguém'), /grupo/);
+  wa.setTarget('g1@g.us', 'Sócios Oggi');
+  await wa.send('relatório');
+  await wa.send('teste', { to: 'eu' });
+  assert.deepEqual(lib.sent, [{ jid: 'g1@g.us', text: 'relatório' }, { jid: '5566999990000@s.whatsapp.net', text: 'teste' }]);
+  assert.equal(lib.last().opts.shouldIgnoreJid('qualquer@s.whatsapp.net'), true, 'não processa mensagens recebidas');
+
+  // servidor reiniciou: a sessão salva reconecta sozinha (sem QR)
+  const wa2 = createWhatsApp(db, { loadLib: async () => lib, authDir: dir });
+  wa2.start(); await tick(); await tick();
+  assert.equal(lib.sockets.length, 2);
+  lib.last().user = { id: '5566999990000:3@s.whatsapp.net' };
+  lib.last().ev.emit('connection.update', { connection: 'open' });
+  assert.equal(wa2.status().status, 'conectado');
+  // o celular desconectou o aparelho: apaga a sessão e não tenta de novo
+  lib.last().ev.emit('connection.update', { connection: 'close', lastDisconnect: { error: { output: { statusCode: 401 } } } });
+  assert.equal(wa2.status().status, 'desligado');
+  assert.equal(wa2.status().session_saved, false);
+  assert.match(wa2.status().error, /celular desconectou/);
+});
+
+test('WhatsApp: QR Code expirado para de tentar; queda depois de pareado reconecta', async () => {
+  const db = openDatabase(':memory:');
+  const lib = fakeLib(); const dir = path.join(tmp(), 'auth');
+  const wa = createWhatsApp(db, { loadLib: async () => lib, authDir: dir, retryMs: 5 });
+  await wa.connect(); lib.qr();
+  lib.last().ev.emit('connection.update', { connection: 'close', lastDisconnect: { error: { output: { statusCode: 408 } } } });
+  assert.equal(wa.status().status, 'desligado');
+  assert.match(wa.status().error, /expirou/);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(lib.sockets.length, 1, 'não reconecta sozinho');
+  await wa.connect(); lib.qr(); await lib.pair();
+  // depois de ler o QR o WhatsApp pede para reiniciar (515): reconecta
+  lib.last().ev.emit('connection.update', { connection: 'close', lastDisconnect: { error: { output: { statusCode: 515 } } } });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(lib.sockets.length, 3);
+  await wa.disconnect();
+  assert.equal(lib.sockets[2].loggedOut, true);
+  assert.equal(fs.existsSync(dir), false, 'desconectar apaga a sessão');
+});
+
+function salesDb() {
+  const db = openDatabase(':memory:');
+  const loja = (n) => db.prepare('SELECT id FROM locations WHERE name LIKE ?').get(`${n}%`).id;
+  const st1 = Number(db.prepare("INSERT INTO int_stores (source, external_id, name, location_id) VALUES ('cplug', '1', 'CENTRO', ?)").run(loja('Loja 1')).lastInsertRowid);
+  const st2 = Number(db.prepare("INSERT INTO int_stores (source, external_id, name, location_id) VALUES ('cplug', '2', 'BURITIS', ?)").run(loja('Loja 2')).lastInsertRowid);
+  const day = (st, date, cents, pays = {}) => {
+    db.prepare('INSERT INTO cplug_daily_totals (store_id, date, products_cents, other_cents, payments_cents, item_count) VALUES (?, ?, ?, 0, ?, 1)').run(st, date, cents, cents);
+    for (const [m, v] of Object.entries(pays)) db.prepare('INSERT INTO cplug_daily_payments (store_id, date, method, value_cents, returns_cents) VALUES (?, ?, ?, ?, 0)').run(st, date, m, v);
+  };
+  return { db, st1, st2, day };
+}
+
+test('relatório diário: total, comparação com a semana passada, formas de pagamento, mês e caixa', () => {
+  const { db, st1, st2, day } = salesDb();
+  day(st1, '2026-12-15', 150000, { 'Cartão de Crédito': 80000, 'Cartão de Débito': 30000, PIX: 30000, Dinheiro: 10000 });
+  day(st2, '2026-12-15', 50000, { PIX: 50000 });
+  day(st1, '2026-12-08', 100000);
+  day(st2, '2026-12-08', 60000);
+  day(st1, '2026-11-10', 90000);
+  db.prepare("INSERT INTO cplug_cash_days (store_id, date, openings) VALUES (?, '2026-12-15', 1)").run(st1);
+  db.prepare(`INSERT INTO cplug_cash_sessions (store_id, date, seq, operator, opened_at, closed_at, cash_informed_cents, cash_registered_cents, cash_diff_cents, total_diff_cents, rows_json)
+    VALUES (?, '2026-12-15', 1, 'Operador 2', '09:00:00', '18:00:00', 1000, 1871, -871, 0, '{}')`).run(st1);
+  const rel = createRelatorioSocios(db);
+  const r = rel.daily('2026-12-15');
+  assert.equal(r.total, 200000);
+  assert.equal(r.total_week_ago, 160000);
+  assert.deepEqual(r.missing, []);
+  const t = rel.dailyText('2026-12-15');
+  assert.match(t, /vendas de terça, 15\/12/);
+  assert.match(t, /Total das lojas: R\$ 2\.000,00/);
+  assert.match(t, /\+25% sobre terça passada \(R\$ 1\.600,00\)/);
+  assert.match(t, /Loja 1[^\n]*R\$ 1\.500,00 \(\+50%/);
+  assert.match(t, /Crédito R\$ 800,00 · Débito R\$ 300,00 · Pix R\$ 300,00 · Dinheiro R\$ 100,00/);
+  assert.match(t, /Mês até agora \(01\/12 a 15\/12\):\* R\$ 3\.600,00/);
+  assert.match(t, /Mesmo período de novembro: R\$ 900,00/);
+  assert.match(t, /Caixa:\* Loja 1[^\n]*⚠️ falta R\$ 8,71 \(Operador 2\)/);
+
+  // o CPlug ainda não trouxe um dia
+  const r2 = rel.daily('2026-12-16');
+  assert.equal(r2.missing.length, 2);
+  assert.match(rel.dailyText('2026-12-16'), /ainda não trouxe/);
+
+  const w = rel.weeklyText('2026-12-14');
+  assert.match(w, /semana 14\/12 a 20\/12/);
+  assert.match(w, /Melhor dia: terça 15\/12, R\$ 1\.500,00/);
+});
+
+test('rotina: manda o diário no horário, uma vez só; espera o CPlug até as 11h; resumo às segundas', async () => {
+  const { db, st1, day } = salesDb();
+  const sent = [];
+  const wa = { status: () => ({ status: 'conectado' }), target: () => ({ id: 'g1@g.us' }), send: async (text) => { sent.push(text); return { jid: 'g1@g.us', name: 'Sócios' }; } };
+  const set = (k, v) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v);
+  const rot = createWhatsAppRotina(db, { wa, relatorio: createRelatorioSocios(db) });
+  const at = (date, h) => new Date(`${date}T${String(h + 4).padStart(2, '0')}:00:00Z`); // horário de Cuiabá
+  assert.equal(rot.due(at('2026-12-16', 9)), null, 'desligado por padrão');
+  set('whatsapp_diario', '1'); set('whatsapp_hora', '8');
+  assert.equal(rot.due(at('2026-12-16', 7)), null, 'antes do horário');
+  // a Loja 2 não tem dados de 15/12: espera até as 11h
+  day(st1, '2026-12-15', 10000);
+  assert.equal(rot.due(at('2026-12-16', 9)), null);
+  const job = rot.due(at('2026-12-16', 11));
+  assert.deepEqual(job, { kind: 'diario', ref: '2026-12-15' });
+  const r = await rot.run(job);
+  assert.equal(r.ok, true);
+  assert.match(sent[0], /vendas de terça, 15\/12/);
+  assert.equal(rot.due(at('2026-12-16', 12)), null, 'não repete');
+  // segunda-feira: semanal da semana anterior
+  set('whatsapp_semanal', '1'); set('whatsapp_diario', '0');
+  assert.deepEqual(rot.due(at('2026-12-21', 9)), { kind: 'semanal', ref: '2026-12-14' });
+  // erro no envio: tenta de novo depois de 30 min, até 3 vezes
+  wa.send = async () => { throw new Error('sem internet'); };
+  const e = await rot.run({ kind: 'semanal', ref: '2026-12-14' });
+  assert.equal(e.ok, false);
+  assert.equal(rot.history()[0].status, 'erro');
+  const last = Date.parse(`${rot.history()[0].created_at.replace(' ', 'T')}Z`);
+  assert.equal(rot.due(new Date(last + 10 * 60000)), null);
+});
+
+test('API: tela do WhatsApp mostra o QR Code como imagem e só o dono acessa', async () => {
+  const { createApp } = require('../src/app');
+  const { hashPassword } = require('../src/auth');
+  const db = openDatabase(':memory:');
+  db.prepare("INSERT INTO admins (email, name, password_hash, role) VALUES ('m@x.com', 'Dono', ?, 'master')").run(hashPassword('senha-123456'));
+  const lib = fakeLib(); lib.authDir = path.join(tmp(), 'auth');
+  const app = createApp(db, { whatsappLib: lib });
+  const s = await new Promise((resolve) => { const srv = app.listen(0, () => resolve(srv)); });
+  try {
+    const base = `http://127.0.0.1:${s.address().port}`;
+    assert.equal((await fetch(`${base}/api/admin/integracoes/whatsapp`)).status, 401);
+    const login = await fetch(`${base}/api/admin/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'm@x.com', senha: 'senha-123456' }) });
+    const cookie = login.headers.get('set-cookie').split(';')[0];
+    const j = (p, o = {}) => fetch(`${base}/api/admin${p}`, { ...o, headers: { cookie, 'Content-Type': 'application/json' } }).then((r) => r.json());
+    setTimeout(() => lib.qr(), 50);
+    const c = await j('/integracoes/whatsapp/conectar', { method: 'POST', body: '{}' });
+    assert.equal(c.status, 'qr');
+    const st = await j('/integracoes/whatsapp');
+    assert.match(st.qr_image, /^data:image\/png;base64,/);
+    assert.equal(st.qr, undefined, 'o texto do QR não sai');
+    await lib.pair();
+    const g = await j('/integracoes/whatsapp/grupos');
+    assert.equal(g.groups.length, 2);
+    await j('/integracoes/whatsapp/config', { method: 'PUT', body: JSON.stringify({ grupo_id: 'g1@g.us', grupo_nome: 'Sócios Oggi', diario: true, hora: 8 }) });
+    const p = await j('/integracoes/whatsapp/previa?tipo=diario&data=2026-12-15');
+    assert.match(p.text, /Total das lojas/);
+    const e = await j('/integracoes/whatsapp/enviar', { method: 'POST', body: JSON.stringify({ tipo: 'diario', data: '2026-12-15', para: 'eu' }) });
+    assert.equal(e.ok, true);
+    assert.equal(lib.sent[0].jid, '5566999990000@s.whatsapp.net');
+    const st2 = await j('/integracoes/whatsapp');
+    assert.equal(st2.config.diario, true);
+    assert.equal(st2.target.name, 'Sócios Oggi');
+    assert.equal(st2.history[0].kind, 'teste');
+  } finally { s.close(); }
+});

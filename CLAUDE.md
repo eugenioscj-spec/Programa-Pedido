@@ -8,7 +8,7 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
 - Render (plano pago, com disco `/data`, `DB_PATH=/data/oggi.db`). Publica sozinho a cada push na branch
   **`claude/oggi-sorvetes-b2b-ordering-lbo3ri`** (é nela que se trabalha; não há PR).
 - Node 22, Express 5, better-sqlite3, front-end em JS puro (`public/`). Testes: `npm test` (node:test) — rodar antes de enviar.
-- Migrações versionadas em `src/migrations.js` (cópia de segurança automática antes de migrar). Hoje: versão 22.
+- Migrações versionadas em `src/migrations.js` (cópia de segurança automática antes de migrar). Hoje: versão 23.
 - Datas sempre por `src/time.js`. Kardex imutável (correção = estorno). Dinheiro em centavos.
 - Variáveis no Render (o usuário cadastra; nunca pedir no chat): `CPLUG_EMPRESA/USUARIO/SENHA`,
   `REDE_CLIENT_ID/SECRET`, `REDE_USUARIO/SENHA` (produção), `ITAU_CLIENT_ID/SECRET`, `ITAU_CONTAS`
@@ -191,6 +191,14 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     + vendas em dinheiro, − sangrias, = esperado, contado, diferença, − recolhido, cofre: entradas/saídas, = saldo final;
     colunas = Caixa 1, Caixa 2, Cofre; ◀ ▶ entre os dias) + Histórico de 1 linha por dia (vendas em dinheiro = CPlug, fato)
     + botão "+ Lançar movimento" (janela). Venda calculada negativa aparece como "não confere" (saldo/reforço/sangria errado).
+17. WhatsApp dos sócios (17/12/2026, decisão do dono: CONEXÃO PRÓPRIA, mesmo número da consultoria como mais um aparelho
+    conectado): `src/whatsapp.js` (biblioteca Baileys, versão fixa; sessão em /data/whatsapp-auth, ao lado do banco; reconecta
+    sozinho na partida; só ENVIA e só para o grupo escolhido em settings whatsapp_grupo, ou ao próprio número no teste; não lê
+    mensagens), `src/relatorio-socios.js` (diário: vendas por loja do CPlug × mesmo dia da semana anterior, formas de pagamento,
+    mês × mesmo período do mês anterior, B2B, caixa, conferência; semanal às segundas) e `src/whatsapp-rotina.js` (settings
+    whatsapp_diario/whatsapp_semanal/whatsapp_hora, padrão 8h; espera o CPlug até 11h; não repete; erro tenta de novo em 30 min,
+    até 3x), migração 23 (wa_sends). Tela: Integrações → WhatsApp dos sócios (QR Code, grupo, envio automático, prévia, teste).
+    Falta: o dono pôr o número no grupo dos sócios, ler o QR, escolher o grupo, testar e ligar o diário.
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e
     alertas, relatório automático de segunda-feira, cópia de segurança fora do Render, feriados no "dia útil".
