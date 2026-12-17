@@ -600,6 +600,37 @@ async function searchCash({ date, empresa, usuario, senha, base, fetchImpl, wait
   return { date, fetched_at: new Date().toISOString(), found, stores, pages, requests: maxRequests - budget };
 }
 
+// Resumo da procura em linguagem simples: onde apareceram as palavras e, se a tela trouxer lista com valores,
+// os lançamentos de abertura/suprimento/reforço/troco/sangria (operador, hora, tipo, valor).
+function summarizeSearch(r) {
+  const KEY = /suprimento|abertura|refor|troco|valor.?inicial|saldo.?inicial|sangria/i;
+  const rows = []; const seen = new Set();
+  const pick = (o, re) => { const k = Object.keys(o).find((x) => re.test(norm(x))); return k ? o[k] : null; };
+  for (const st of r.stores || []) {
+    const lists = [];
+    for (const p of st.probes || []) {
+      for (const d of p.data || []) lists.push([p.path, d]);
+      for (const x of p.extra || []) for (const d of x.data || []) lists.push([x.path, d]);
+    }
+    for (const [path, d] of lists) for (const o of d.sample || []) {
+      const flat = JSON.stringify(o);
+      if (!KEY.test(flat)) continue;
+      const tipo = Object.values(o).find((v) => typeof v === 'string' && KEY.test(v)) || Object.keys(o).find((k) => KEY.test(k)) || '';
+      const row = { loja: st.name, tela: path, operador: pick(o, /operador|usuario|user|vendedor|nome/), quando: pick(o, /hora|data|date|created|abertura_em|dt_/),
+        tipo: text(String(tipo)).slice(0, 60), valor: pick(o, /valor|value|total|amount|quantia/) };
+      const key = JSON.stringify(row);
+      if (!seen.has(key)) { seen.add(key); rows.push(row); }
+    }
+  }
+  const pagesWith = [...new Set((r.found || []).map((f) => f.path))];
+  let verdict;
+  if (r.error) verdict = `Não consegui procurar: ${r.error}`;
+  else if (rows.length) verdict = `Achei lançamentos de abertura/suprimento em ${[...new Set(rows.map((x) => x.tela))].join(', ')}. Dá para o sistema ler o reforço real dali.`;
+  else if (pagesWith.length) verdict = `As palavras aparecem em ${pagesWith.length} tela(s), mas sem uma lista com valores por caixa. Veja os trechos abaixo; se nenhum mostrar o valor digitado, o CPlug não guarda o reforço numa tela de consulta e o sistema continua calculando.`;
+  else verdict = 'Nenhuma tela de consulta do CPlug mostra o reforço digitado na abertura. O sistema continua calculando o reforço (gaveta de ontem e vendas em dinheiro).';
+  return { verdict, rows: rows.slice(0, 40), pages: (r.found || []).slice(0, 20), requests: r.requests || 0 };
+}
+
 // ---------- Caixa do CPlug: leitura diária do relatório "Movimento de Caixa" (só leitura) ----------
 // O relatório vem em PDF (TCPDF). Por operador ("CAIXA Operador 1 (LOJA)"), cada abertura de caixa tem
 // "DATA dd/mm/aaaa HORÁRIO hh:mm:ss' às 'hh:mm:ss" (sem o fim = caixa não fechado) e as linhas
@@ -734,4 +765,4 @@ async function fetchCash({ date, empresa, usuario, senha, base, fetchImpl, wait 
   return { date, fetched_at: new Date().toISOString(), stores };
 }
 
-module.exports = { searchCash, keywordHits, ajaxUrls, fetchCash, parseCashPdf, pdfLines, CASH_COLS, exploreCash, cashLinks, forms, fetchDay, parseProducts, parsePayments, dataArrays, parseCompanies, tables, cents, qty, formToken, redactHtml, CplugError };
+module.exports = { summarizeSearch, searchCash, keywordHits, ajaxUrls, fetchCash, parseCashPdf, pdfLines, CASH_COLS, exploreCash, cashLinks, forms, fetchDay, parseProducts, parsePayments, dataArrays, parseCompanies, tables, cents, qty, formToken, redactHtml, CplugError };

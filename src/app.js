@@ -1028,17 +1028,23 @@ function createApp(db, { testMode = false, whatsappLib = null } = {}) {
       })),
     });
   });
-  // Procura (só lendo) a tela do CPlug que mostra o reforço digitado na abertura do caixa.
-  let cplugSearch = null;
-  admin.post('/integracoes/cplug/caixa/procurar', async (req, res) => {
+  // Procura (só lendo) a tela do CPlug que mostra o reforço digitado na abertura do caixa. Roda em segundo plano
+  // (leva alguns minutos) e devolve um RESUMO pronto; a tela consulta o andamento.
+  let cplugSearch = null; let cplugSearchRun = null;
+  const searchState = () => ({ running: !!cplugSearchRun, started_at: cplugSearchRun ? cplugSearchRun.started_at : null,
+    date: cplugSearch ? cplugSearch.date : null, finished_at: cplugSearch ? cplugSearch.fetched_at : null,
+    summary: cplugSearch ? cplug.summarizeSearch(cplugSearch) : null });
+  admin.get('/integracoes/cplug/caixa/procurar', (req, res) => res.json(searchState()));
+  admin.post('/integracoes/cplug/caixa/procurar', (req, res) => {
     const date = T.isDate(String(req.body?.date || '')) ? String(req.body.date) : T.addDays(T.localDate(), -1);
-    try {
-      cplugSearch = await cplug.searchCash({ date, ...cplugEnv() });
-    } catch (e) {
-      cplugSearch = { date, fetched_at: new Date().toISOString(), error: e.message, found: [], stores: [], pages: e.pages || [] };
+    if (!cplugSearchRun) {
+      cplugSearchRun = { started_at: new Date().toISOString() };
+      cplug.searchCash({ date, ...cplugEnv() })
+        .then((r) => { cplugSearch = r; })
+        .catch((e) => { cplugSearch = { date, fetched_at: new Date().toISOString(), error: e.message, found: [], stores: [], pages: e.pages || [] }; })
+        .finally(() => { cplugSearchRun = null; });
     }
-    res.json({ date, error: cplugSearch.error || null, found: cplugSearch.found, requests: cplugSearch.requests || 0,
-      stores: cplugSearch.stores.map((st) => ({ name: st.name, errors: st.errors, probes: st.probes.map((p) => ({ path: p.path, status: p.status, title: p.title, hits: p.hits.length, extra: p.extra.length })) })) });
+    res.json(searchState());
   });
   admin.get('/integracoes/cplug/caixa/procurar/diagnostico', (req, res) => {
     if (!cplugSearch) throw new BusinessError('Rode a procura antes.');

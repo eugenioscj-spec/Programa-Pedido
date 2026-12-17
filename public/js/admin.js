@@ -1751,11 +1751,12 @@ async function renderIntegrations() {
       </div>
       <div id="int-cash">${INT.cash ? cashProbeResult(INT.cash) : ''}</div>
       <h3 style="margin-bottom:4px">Onde o CPlug guarda o reforço?</h3>
-      <p class="small muted">Procura, só lendo, em outras telas do CPlug (PDV, logs de usuários, fluxo de caixa, extrato, relatórios) o valor digitado
-        na abertura do caixa (reforço/suprimento/troco), no dia escolhido acima. Leva de 3 a 5 minutos. Nada é alterado no CPlug.</p>
+      <p class="small muted">O sistema procura sozinho, só lendo, em outras telas do CPlug (PDV, logs de usuários, fluxo de caixa, extrato, relatórios)
+        o valor digitado na abertura do caixa no dia escolhido acima e mostra o resumo aqui. Leva de 3 a 5 minutos; pode sair da tela e voltar depois.
+        Nada é alterado no CPlug.</p>
       <div class="row">
         <div class="field"><label>&nbsp;</label><button class="btn-secondary" id="btn-int-search" ${ok ? '' : 'disabled'}>Procurar o reforço no CPlug</button></div>
-        <div class="field"><label>&nbsp;</label><a class="btn btn-secondary ${INT.search ? '' : 'hidden'}" href="/api/admin/integracoes/cplug/caixa/procurar/diagnostico">Baixar resultado da procura</a></div>
+        <div class="field"><label>&nbsp;</label><a class="btn btn-secondary ${INT.search && INT.search.summary ? '' : 'hidden'}" href="/api/admin/integracoes/cplug/caixa/procurar/diagnostico">Baixar detalhes</a></div>
       </div>
       <div id="int-search">${INT.search ? cashSearchResult(INT.search) : ''}</div>
     </div>
@@ -1784,15 +1785,21 @@ async function renderIntegrations() {
     renderIntegrations();
   }));
   const searchBtn = $('#btn-int-search');
+  const pollSearch = async () => {
+    INT.search = await api('/api/admin/integracoes/cplug/caixa/procurar');
+    const box = $('#int-search');
+    if (!box) return; // saiu da tela
+    box.innerHTML = cashSearchResult(INT.search);
+    searchBtn.disabled = INT.search.running;
+    searchBtn.textContent = INT.search.running ? 'Procurando no CPlug…' : 'Procurar o reforço no CPlug';
+    if (INT.search.running) setTimeout(() => pollSearch().catch(() => {}), 5000);
+    else if (INT.search.summary) renderIntegrations();
+  };
+  if (!INT.search) pollSearch().catch(() => {});
+  else if (INT.search.running) setTimeout(() => pollSearch().catch(() => {}), 5000);
   searchBtn.addEventListener('click', () => guard(async () => {
-    searchBtn.disabled = true;
-    searchBtn.textContent = 'Procurando no CPlug… (3 a 5 minutos, não feche a página)';
-    try {
-      INT.search = await api('/api/admin/integracoes/cplug/caixa/procurar', { method: 'POST', body: { date: INT.date } });
-    } finally {
-      searchBtn.disabled = false;
-    }
-    renderIntegrations();
+    INT.search = await api('/api/admin/integracoes/cplug/caixa/procurar', { method: 'POST', body: { date: INT.date } });
+    await pollSearch();
   }));
   const btn = $('#btn-int-test');
   btn.addEventListener('click', () => guard(async () => {
@@ -1808,12 +1815,16 @@ async function renderIntegrations() {
 }
 
 function cashSearchResult(r) {
-  if (r.error) return `<div class="alert alert-warn small">${esc(r.error)}</div>`;
-  const found = r.found.length ? `<table class="small"><thead><tr><th>Loja</th><th>Página</th><th>Trecho</th></tr></thead><tbody>
-    ${r.found.map((f) => `<tr><td>${esc(f.loja)}</td><td class="mono">${esc(f.path)}</td><td>${f.hits.map((h) => esc(h)).join('<hr style="margin:2px 0">')}</td></tr>`).join('')}</tbody></table>`
-    : '<p class="small">Nenhuma tela com "abertura", "suprimento", "reforço" ou "troco" encontrada.</p>';
-  return `<p class="small"><strong>Dia ${fmtDate(r.date, false)}</strong> · ${r.requests} página(s)/lista(s) abertas.</p>${found}
-    <p class="small muted">Baixe o resultado e mande para o Claude.</p>`;
+  if (!r) return '';
+  if (r.running) return `<div class="alert small">Procurando no CPlug desde ${fmtDate(String(r.started_at).replace('T', ' ').slice(0, 19), true)}… o resumo aparece aqui quando terminar (3 a 5 minutos).</div>`;
+  const s = r.summary;
+  if (!s) return '';
+  const rows = s.rows.length ? `<table class="small"><thead><tr><th>Loja</th><th>Operador</th><th>Quando</th><th>Tipo</th><th>Valor</th><th>Tela</th></tr></thead><tbody>
+    ${s.rows.map((x) => `<tr><td>${esc(x.loja)}</td><td>${esc(x.operador ?? '—')}</td><td>${esc(x.quando ?? '—')}</td><td>${esc(x.tipo)}</td><td>${esc(x.valor ?? '—')}</td><td class="mono">${esc(x.tela)}</td></tr>`).join('')}</tbody></table>` : '';
+  const pages = s.pages.length ? `<details class="small"><summary>Trechos encontrados (${s.pages.length})</summary><table class="small"><thead><tr><th>Loja</th><th>Tela</th><th>Trecho</th></tr></thead><tbody>
+    ${s.pages.map((f) => `<tr><td>${esc(f.loja)}</td><td class="mono">${esc(f.path)}</td><td>${f.hits.map((h) => esc(h)).join('<hr style="margin:2px 0">')}</td></tr>`).join('')}</tbody></table></details>` : '';
+  return `<p class="small"><strong>Resumo (dia ${fmtDate(r.date, false)}):</strong> ${esc(s.verdict)}</p>${rows}${pages}
+    <p class="small muted">${s.requests} tela(s)/lista(s) abertas, terminado em ${fmtDate(String(r.finished_at).replace('T', ' ').slice(0, 19), true)}.</p>`;
 }
 
 function cashProbeResult(r) {

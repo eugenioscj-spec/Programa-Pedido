@@ -247,4 +247,9 @@ test('procura do reforço: abre telas candidatas, segue a lista da página e ach
   assert.match(r.found.find((f) => f.path === '/sistema/pdv/gerenciamento/lista').hits[0], /Suprimento/);
   assert.ok(!seen.some((x) => /fechar|abrir/.test(x)), 'não abriu links que alteram o caixa');
   assert.ok(!JSON.stringify(r).includes('certa'), 'sem senha');
+  const { summarizeSearch } = require('../src/cplug');
+  const sum = summarizeSearch(r);
+  assert.match(sum.verdict, /Achei lançamentos de abertura\/suprimento em \/sistema\/pdv\/gerenciamento\/lista/);
+  assert.deepEqual(sum.rows[0], { loja: 'MT SINOP BURITIS', tela: '/sistema/pdv/gerenciamento/lista', operador: 'Operador 1', quando: '11:13', tipo: 'Suprimento', valor: '200,00' });
+  assert.match(summarizeSearch({ found: [], stores: [] }).verdict, /continua calculando/);
 });
