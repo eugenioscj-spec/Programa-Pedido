@@ -340,3 +340,60 @@ test('leitura fiscal completa: linha da lista de notas e ficha do produto por lo
     <select name="tax_groups[1][cfop]"><option value="5102" selected>5102 - Venda</option></select>`);
   assert.deepEqual(p, { nome: 'SENSA CLASSICO', ncm: '21050010', cest: '', origem: '', abas: { 1: { icms: '(SN) Tributado Integralmente', pis_cofins: null, cfop: '5102 - Venda' } } });
 });
+
+test('correção fiscal: simula sem enviar nada, aplica só os campos fiscais, confere e desfaz', async (t) => {
+  const seen = [];
+  const sessions = new Map();
+  const prod = { name: 'SENSA CLASSICO', value: '5,99', icms: '6', pis: '5', cfop: '5102', icms2: '1' };
+  const page = () => `<form method="POST" action="/sistema/produto/salvar/546" id="product-form"><input type="hidden" name="_token" value="tokX">
+    <input name="name" value="${prod.name}"><input name="value" value="${prod.value}"><input type="checkbox" name="flg_x" value="1">
+    <select name="id_ncm"><option value="1497" selected>21050010 - Sorvetes</option></select>
+    <select name="tax_groups[1][id_icms_grupo]"><option value="">Selecione...</option><option value="5"${prod.icms === '5' ? ' selected' : ''}>(SN) Substituição Tributaria 22011000, 21050010 CST 060, 08119000</option><option value="6"${prod.icms === '6' ? ' selected' : ''}>(SN) Tributado Integralmente 39231090; 39249000</option></select>
+    <select name="tax_groups[1][id_pis_cofins_grupo]"><option value="5"${prod.pis === '5' ? ' selected' : ''}>(SN) Tributado Integralmente 39231090; 39249000</option><option value="8"${prod.pis === '8' ? ' selected' : ''}>(SN) Substituição Tributaria 22011000, CST 060, 08119000</option></select>
+    <select name="tax_groups[1][cfop]"><option value="">Selecione...</option><option value="5102"${prod.cfop === '5102' ? ' selected' : ''}>5102 - Venda</option>${prod.cfop === '5405' ? '<option value="5405" selected>5405 - Venda ST</option>' : ''}</select>
+    <select name="tax_groups[2][id_icms_grupo]"><option value="1" selected>(LP-00) Tributado Integralmente Alíq. 17%</option></select>
+    <textarea name="obs">linha</textarea><button type="submit">s</button></form>`;
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      seen.push(`${req.method} ${req.url}`);
+      const sid = (req.headers.cookie || '').match(/laravel_session=(\w+)/)?.[1];
+      const sess = sid && sessions.get(sid);
+      const form = Object.fromEntries(new URLSearchParams(body));
+      const send = (status, html, headers = {}) => { res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', ...headers }); res.end(html); };
+      if (req.url === '/login' && req.method === 'GET') {
+        const id = Math.random().toString(36).slice(2); sessions.set(id, { logged: false });
+        return send(200, `<form method="POST"><input type="hidden" name="_token" value="tok${id}"><input type="password" name="password"></form>`, { 'Set-Cookie': `laravel_session=${id}; path=/` });
+      }
+      if (req.url === '/login') { sess.logged = form.password === 'certa'; return send(302, '', { Location: '/sistema' }); }
+      if (!sess?.logged) return send(302, '', { Location: '/login' });
+      if (req.url === '/sistema') return send(200, '<a href="/sistema/empresa/escolhida/1/back">MT SINOP SETOR COMERCIAL</a>');
+      if (/escolhida\/1\/back/.test(req.url)) return send(302, '', { Location: '/sistema' });
+      if (req.url === '/sistema/produto/editar/546') return send(200, page());
+      if (req.url === '/sistema/produto/salvar/546' && req.method === 'POST') {
+        assert.equal(form._token, 'tokX'); assert.equal(form.name, 'SENSA CLASSICO'); assert.equal(form.obs, 'linha'); assert.ok(!('flg_x' in form));
+        Object.assign(prod, { name: form.name, value: form.value, icms: form['tax_groups[1][id_icms_grupo]'], pis: form['tax_groups[1][id_pis_cofins_grupo]'], cfop: form['tax_groups[1][cfop]'] });
+        return send(302, '', { Location: '/sistema/produto/editar/546' });
+      }
+      return send(404, 'não achei');
+    });
+  });
+  await new Promise((r) => server.listen(0, r));
+  t.after(() => server.close());
+  const { planProductFiscal, applyProductFiscal } = require('../src/cplug');
+  const cred = { empresa: '1', usuario: 'robo', senha: 'certa', base: `http://127.0.0.1:${server.address().port}`, wait: async () => {} };
+  const alvo = { abas: [1], icms: '(SN) Substituição Tributaria 22011000, 21050010 CST 060, 08119000', pis: '(SN) Substituição Tributaria 22011000, CST 060, 08119000', cfop: '5405' };
+  const plan = await planProductFiscal({ alvo, ids: ['546'], ...cred });
+  assert.equal(plan.a_mudar, 1);
+  assert.deepEqual(plan.produtos[0].mudancas.map((m) => [m.tipo, m.para_txt.slice(0, 4), m.muda]), [['icms', '(SN)', true], ['pis', '(SN)', true], ['cfop', '5405', true]]);
+  assert.ok(!seen.some((x) => x.startsWith('POST /sistema')), 'simular não envia nada');
+  const r = await applyProductFiscal({ id: '546', alvo, ...cred });
+  assert.equal(r.conferido, true, JSON.stringify(r.diferencas_inesperadas));
+  assert.deepEqual([prod.icms, prod.pis, prod.cfop, prod.value, prod.icms2], ['5', '8', '5405', '5,99', '1']);
+  const again = await applyProductFiscal({ id: '546', alvo, ...cred });
+  assert.equal(again.nada_a_fazer, true);
+  const undo = await applyProductFiscal({ id: '546', restorePairs: r.antes, ...cred });
+  assert.deepEqual(undo.diferencas_inesperadas, []);
+  assert.deepEqual([prod.icms, prod.pis, prod.cfop], ['6', '5', '5102']);
+});

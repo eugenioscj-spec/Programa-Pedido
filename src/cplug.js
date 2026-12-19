@@ -997,6 +997,185 @@ async function auditFiscal({ empresa, usuario, senha, base, fetchImpl, wait = sl
   return out;
 }
 
+// ---------- Correção fiscal dos produtos (19/12/2026): SIMULAR (só lê) e APLICAR 1 produto por vez (só o dono) ----------
+// O "Salvar" da ficha envia o formulário #product-form (POST /sistema/produto/salvar/{id}, urlencoded). O robô monta o corpo
+// igual ao navegador (todos os campos "bem-sucedidos" do formulário), troca SÓ os campos fiscais combinados, envia, lê a ficha
+// de novo e confere que nada além deles mudou. O estado anterior volta com "desfazer" (o mesmo corpo de antes).
+const FISCAL_FIELDS = (aba) => ({ icms: `tax_groups[${aba}][id_icms_grupo]`, pis: `tax_groups[${aba}][id_pis_cofins_grupo]`, cfop: `tax_groups[${aba}][cfop]` });
+
+// Campos que o navegador enviaria ao salvar o formulário (ordem e repetições preservadas).
+function formPairs(html, formId = 'product-form') {
+  const h = String(html);
+  const start = h.search(new RegExp(`<form\\b[^>]*id=["']${formId}["']`, 'i'));
+  if (start < 0) return null;
+  const open = h.slice(start).match(/^<form\b([^>]*)>/i);
+  const attr = (a, n) => (a.match(new RegExp(`\\b${n}\\s*=\\s*["']([^"']*)["']`, 'i')) || [])[1];
+  const has = (a, n) => new RegExp(`\\b${n}\\b(?!-)`, 'i').test(a.replace(/["'][^"']*["']/g, '""'));
+  // fim do formulário: o </form> que fecha ESTE form (sem forms aninhados no HTML válido)
+  const end = h.indexOf('</form>', start);
+  const body = h.slice(start, end < 0 ? h.length : end);
+  const pairs = [];
+  // percorre os controles na ordem do documento
+  const re = /<(input|select|textarea)\b([^>]*)>/gi; let m;
+  while ((m = re.exec(body))) {
+    const tag = m[1].toLowerCase(); const a = m[2];
+    let inner = '';
+    if (tag !== 'input') {
+      const close = body.toLowerCase().indexOf(`</${tag}>`, re.lastIndex);
+      inner = body.slice(re.lastIndex, close < 0 ? body.length : close);
+      if (close >= 0) re.lastIndex = close + tag.length + 3;
+    }
+    const name = attr(a, 'name');
+    if (!name || has(a, 'disabled')) continue;
+    if (attr(a, 'form') && attr(a, 'form') !== formId) continue;
+    if (tag === 'input') {
+      const type = (attr(a, 'type') || 'text').toLowerCase();
+      if (['submit', 'button', 'image', 'reset', 'file'].includes(type)) continue;
+      if ((type === 'checkbox' || type === 'radio') && !has(a, 'checked')) continue;
+      const v = attr(a, 'value');
+      pairs.push([name, decode(v === undefined ? ((type === 'checkbox' || type === 'radio') ? 'on' : '') : v)]);
+    } else if (tag === 'select') {
+      const opts = [...inner.matchAll(/<option\b([^>]*)>([\s\S]*?)(?=<option\b|<\/optgroup|$)/gi)].map((o) => ({ a: o[1], label: text(o[2].replace(/<\/option>[\s\S]*$/i, '')) }))
+        .map((o) => ({ value: decode(attr(o.a, 'value') !== undefined ? attr(o.a, 'value') : o.label), sel: has(o.a, 'selected'), dis: has(o.a, 'disabled') }));
+      if (has(a, 'multiple')) { for (const o of opts.filter((x) => x.sel && !x.dis)) pairs.push([name, o.value]); continue; }
+      const sel = opts.filter((x) => x.sel); const pick = sel.length ? sel[sel.length - 1] : opts.find((x) => !x.dis);
+      if (pick) pairs.push([name, pick.value]);
+    } else {
+      pairs.push([name, decode(inner.replace(/^\r?\n/, ''))]);
+    }
+  }
+  return { action: attr(open[1], 'action') || '', method: (attr(open[1], 'method') || 'GET').toUpperCase(), pairs };
+}
+// Opções de um select (valor e texto), para achar o grupo pelo nome.
+function selectOptions(html, name) {
+  const esc = name.replace(/[[\]]/g, '\\$&');
+  const m = String(html).match(new RegExp(`<select\\b[^>]*name=["']${esc}["'][^>]*>([\\s\\S]*?)<\\/select>`, 'i'));
+  if (!m) return [];
+  return [...m[1].matchAll(/<option\b([^>]*)>([\s\S]*?)<\/option>/gi)].map((o) => ({ value: decode((o[1].match(/value=["']([^"']*)["']/) || [])[1] || ''), label: text(o[2]), selected: /\bselected\b/i.test(o[1]) }));
+}
+const optLabel = (html, name, value) => (selectOptions(html, name).find((o) => o.value === value) || {}).label || value || '(vazio)';
+
+// Monta o que mudaria num produto: alvo = { abas: [1], icms: 'nome do grupo', pis: 'nome do grupo', cfop: '5405' }.
+function fiscalChange(html, alvo) {
+  const form = formPairs(html);
+  if (!form) return { erro: 'Não achei o formulário da ficha do produto.' };
+  if (!/^\/sistema\/produto\/salvar\/\d+$/.test(new URL(form.action || 'x:', 'https://connectplug.com.br').pathname)) return { erro: `Endereço de salvar inesperado: ${form.action}` };
+  const want = []; const erros = [];
+  for (const aba of alvo.abas || [1]) {
+    const f = FISCAL_FIELDS(aba);
+    for (const [k, campo] of Object.entries(f)) {
+      if (!alvo[k]) continue;
+      const opts = selectOptions(html, campo);
+      if (!opts.length) { erros.push(`campo ${campo} não existe`); continue; }
+      const alvoTxt = String(alvo[k]).trim();
+      const o = opts.find((x) => x.value === alvoTxt) || opts.find((x) => norm(x.label) === norm(alvoTxt)) || opts.find((x) => norm(x.label).startsWith(norm(alvoTxt)));
+      // O CPlug só lista o CFOP 5405 depois que o grupo de ST é escolhido na tela (a lista vem do grupo): vale o código.
+      const free = !o && k === 'cfop' && /^[1-7]\d{3}$/.test(alvoTxt);
+      if (!o && !free) { erros.push(`opção "${alvoTxt}" não existe em ${campo}`); continue; }
+      const atual = (form.pairs.find(([n]) => n === campo) || [])[1];
+      const para = o ? o.value : alvoTxt;
+      want.push({ aba, campo, tipo: k, de: atual ?? '', de_txt: optLabel(html, campo, atual), para, para_txt: o ? o.label : `${alvoTxt} (fora da lista atual da tela)`, muda: atual !== para });
+    }
+  }
+  return { form, mudancas: want, erros };
+}
+function applyPairs(pairs, mudancas) {
+  const out = pairs.map(([n, v]) => [n, v]);
+  for (const m of mudancas) {
+    const i = out.findIndex(([n]) => n === m.campo);
+    if (i >= 0) out[i][1] = m.para; else out.push([m.campo, m.para]);
+  }
+  return out;
+}
+// Compara dois formulários: o que mudou (por nome, na ordem).
+function diffPairs(a, b) {
+  const group = (ps) => { const g = new Map(); for (const [n, v] of ps) { if (/^_token$/.test(n)) continue; if (!g.has(n)) g.set(n, []); g.get(n).push(v); } return g; };
+  const ga = group(a); const gb = group(b); const out = [];
+  for (const n of new Set([...ga.keys(), ...gb.keys()])) {
+    const x = JSON.stringify(ga.get(n) || []); const y = JSON.stringify(gb.get(n) || []);
+    if (x !== y) out.push({ campo: n, antes: (ga.get(n) || []).join(' | ').slice(0, 120), depois: (gb.get(n) || []).join(' | ').slice(0, 120) });
+  }
+  return out;
+}
+
+async function fiscalSession({ empresa, usuario, senha, base, fetchImpl }) {
+  if (!empresa || !usuario || !senha) throw new CplugError('Faltam as variáveis CPLUG_EMPRESA, CPLUG_USUARIO e CPLUG_SENHA no servidor.');
+  const s = createSession({ base, fetchImpl });
+  const home = await signIn(s, { empresa, usuario, senha, keep: () => {}, pages: [] });
+  const companies = parseCompanies(home.html);
+  if (companies.length && companies[0].id !== null) await s.request(`/sistema/empresa/escolhida/${companies[0].id}/back`, { referer: '/sistema' });
+  return s;
+}
+
+// SIMULAR: lê as fichas (todos os produtos com o NCM, ou os ids dados) e mostra de → para. Não envia nada.
+async function planProductFiscal({ alvo, ids = null, ncm = '21050010', wait = sleep, gap = 1500, ...cred } = {}) {
+  const s = await fiscalSession(cred);
+  let lista = ids;
+  if (!lista) {
+    const found = new Map();
+    for (let page = 1; page <= 12; page += 1) {
+      await wait(gap);
+      const r = await s.request(`/sistema/produtos?order_col=code&order=asc&index_service=0&page=${page}`, { referer: '/sistema/produtos' });
+      const before = found.size;
+      for (const m of r.html.matchAll(/\/sistema\/produto\/editar\/(\d+)/g)) found.set(m[1], true);
+      if (found.size === before) break;
+    }
+    lista = [...found.keys()];
+  }
+  const produtos = []; const erros = [];
+  for (const id of lista) {
+    try {
+      await wait(gap);
+      const r = await s.request(`/sistema/produto/editar/${id}`, { referer: '/sistema/produtos' });
+      const info = productFiscal(r.html);
+      if (!ids && ncm && info.ncm !== ncm) continue;
+      const ch = fiscalChange(r.html, alvo);
+      produtos.push({ id: String(id), nome: info.nome, ncm: info.ncm, cest: info.cest, campos: ch.form ? ch.form.pairs.length : 0,
+        mudancas: (ch.mudancas || []).map(({ de, para, ...x }) => x), erros: [...(ch.erros || []), ...(ch.erro ? [ch.erro] : [])] });
+    } catch (e) { erros.push(`produto ${id}: ${e.message}`); }
+  }
+  return { fetched_at: new Date().toISOString(), alvo, ncm, produtos, erros,
+    a_mudar: produtos.filter((p) => p.mudancas.some((m) => m.muda)).length, ja_certos: produtos.filter((p) => p.mudancas.length && !p.mudancas.some((m) => m.muda)).length };
+}
+
+// APLICAR em UM produto: salva só os campos fiscais e confere. Devolve o corpo anterior (para desfazer).
+async function applyProductFiscal({ id, alvo, restorePairs = null, wait = sleep, gap = 1500, ...cred } = {}) {
+  if (!/^\d+$/.test(String(id))) throw new CplugError('Produto inválido.');
+  const s = await fiscalSession(cred);
+  await wait(gap);
+  const before = await s.request(`/sistema/produto/editar/${id}`, { referer: '/sistema/produtos' });
+  const info = productFiscal(before.html);
+  let form; let body; let mudancas = [];
+  if (restorePairs) {
+    form = formPairs(before.html);
+    if (!form) throw new CplugError('Não achei o formulário da ficha do produto.');
+    body = restorePairs.map(([n, v]) => [n, /^_token$/.test(n) ? ((form.pairs.find(([x]) => x === '_token') || [])[1] || v) : v]);
+  } else {
+    const ch = fiscalChange(before.html, alvo);
+    if (ch.erro) throw new CplugError(ch.erro);
+    if (ch.erros.length) throw new CplugError(`Não dá para aplicar: ${ch.erros.join('; ')}`);
+    form = ch.form; mudancas = ch.mudancas;
+    if (!mudancas.some((m) => m.muda)) return { id: String(id), nome: info.nome, nada_a_fazer: true, mudancas };
+    body = applyPairs(form.pairs, mudancas);
+  }
+  const action = new URL(form.action, 'https://connectplug.com.br').pathname;
+  if (action !== `/sistema/produto/salvar/${id}`) throw new CplugError(`Endereço de salvar inesperado: ${form.action}`);
+  await wait(gap);
+  const saved = await s.request(action, { method: 'POST', form: body, referer: `/sistema/produto/editar/${id}` });
+  const msgs = [...saved.html.matchAll(/class=["'][^"']*(?:alert|toast|help-block|has-error|error)[^"']*["'][^>]*>([\s\S]*?)<\/(?:div|span|p|li)>/gi)].map((m) => text(m[1])).filter(Boolean).slice(0, 8);
+  await wait(gap);
+  const after = await s.request(`/sistema/produto/editar/${id}`, { referer: '/sistema/produtos' });
+  const formAfter = formPairs(after.html);
+  if (!formAfter) throw new CplugError('Salvou, mas não consegui ler a ficha de novo para conferir. Confira no CPlug.');
+  const esperado = restorePairs ? body : body;
+  const diffs = diffPairs(esperado, formAfter.pairs);
+  const fiscais = new Set(mudancas.map((m) => m.campo));
+  const mudouCerto = restorePairs ? true : mudancas.every((m) => (formAfter.pairs.find(([n]) => n === m.campo) || [])[1] === m.para);
+  return { id: String(id), nome: info.nome, status: saved.status, url_depois: new URL(saved.url).pathname, mensagens: msgs,
+    mudancas: mudancas.map(({ de, para, ...x }) => ({ ...x, de, para })), conferido: mudouCerto && diffs.length === 0, mudou_certo: mudouCerto,
+    diferencas_inesperadas: diffs.filter((d) => !fiscais.has(d.campo)).slice(0, 40), antes: form.pairs, depois: productFiscal(after.html) };
+}
+
 // Resumo em linguagem simples (sem as páginas).
 function summarizeFiscal(r) {
   const out = { fetched_at: r.fetched_at, requests: r.requests, lojas: [] };
@@ -1143,4 +1322,4 @@ async function fetchCash({ date, empresa, usuario, senha, base, fetchImpl, wait 
   return { date, fetched_at: new Date().toISOString(), stores };
 }
 
-module.exports = { auditFiscal, parseNfeRows, productFiscal, exploreFiscal, summarizeFiscal, parseNfeXml, fieldValues, parseExtratoMoves, extratoUrl, summarizeSearch, searchCash, keywordHits, ajaxUrls, fetchCash, parseCashPdf, pdfLines, CASH_COLS, exploreCash, cashLinks, forms, fetchDay, parseProducts, parsePayments, dataArrays, parseCompanies, tables, cents, qty, formToken, redactHtml, CplugError };
+module.exports = { planProductFiscal, applyProductFiscal, formPairs, fiscalChange, diffPairs, applyPairs, auditFiscal, parseNfeRows, productFiscal, exploreFiscal, summarizeFiscal, parseNfeXml, fieldValues, parseExtratoMoves, extratoUrl, summarizeSearch, searchCash, keywordHits, ajaxUrls, fetchCash, parseCashPdf, pdfLines, CASH_COLS, exploreCash, cashLinks, forms, fetchDay, parseProducts, parsePayments, dataArrays, parseCompanies, tables, cents, qty, formToken, redactHtml, CplugError };

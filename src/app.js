@@ -136,7 +136,7 @@ function createApp(db, { testMode = false, whatsappLib = null } = {}) {
   // Acesso do Claude (assistente), autorizado pelo dono em 17/12/2026: chave CLAUDE_API_KEY no Render (mín. 32 caracteres),
   // enviada no cabeçalho X-API-Key. LÊ tudo (GET) e só roda as ações combinadas (CLAUDE_ACOES): robôs de consulta do CPlug
   // e o relatório de caixa no WhatsApp para o dono/contatos (nunca para o grupo). Fica no Registro de alterações como "Claude".
-  const CLAUDE_ACOES = new Set(['/integracoes/cplug/caixa', '/integracoes/cplug/caixa/procurar', '/integracoes/cplug/testar', '/integracoes/cplug/fiscal',
+  const CLAUDE_ACOES = new Set(['/integracoes/cplug/caixa', '/integracoes/cplug/caixa/procurar', '/integracoes/cplug/testar', '/integracoes/cplug/fiscal', '/integracoes/cplug/fiscal/produtos/simular',
     '/lojas/caixas/buscar', '/integracoes/whatsapp/caixa/enviar']);
   function claudeKeyOk(req) {
     const want = process.env.CLAUDE_API_KEY || '';
@@ -1095,6 +1095,67 @@ function createApp(db, { testMode = false, whatsappLib = null } = {}) {
     if (!cplugFiscal) throw new BusinessError('Rode a leitura fiscal antes.');
     res.attachment('cplug-configuracao-fiscal.json');
     res.type('application/json').send(JSON.stringify(cplugFiscal, null, 1));
+  });
+  // Correção fiscal dos produtos no CPlug (ICMS-ST). SIMULAR só lê (o Claude pode rodar). APLICAR e DESFAZER: só o dono,
+  // logado no painel (a chave do Claude não alcança), um produto por vez, com o texto de confirmação.
+  const FISCAL_ALVO_PADRAO = { abas: [1], icms: '(SN) Substituição Tributaria 22011000, 21050010 CST 060, 08119000',
+    pis: '(SN) Substituição Tributaria 22011000, CST 060, 08119000', cfop: '5405', confirmado_pelo_contador: false };
+  const fiscalAlvo = () => { try { return { ...FISCAL_ALVO_PADRAO, ...JSON.parse(getSettings(db).cplug_fiscal_alvo || '{}') }; } catch { return { ...FISCAL_ALVO_PADRAO }; } };
+  const setSetting = (k, v) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v);
+  const fiscalBackups = () => { try { return JSON.parse(getSettings(db).cplug_fiscal_backups || '[]'); } catch { return []; } };
+  let fiscalPlan = null; let fiscalPlanRun = null;
+  admin.get('/integracoes/cplug/fiscal/produtos', (req, res) => res.json({ alvo: fiscalAlvo(), running: !!fiscalPlanRun, plan: fiscalPlan,
+    aplicados: fiscalBackups().map(({ antes, ...b }) => b).slice(-50) }));
+  admin.put('/integracoes/cplug/fiscal/produtos/alvo', (req, res) => {
+    if (req.admin.via_api) return res.status(403).json({ error: 'Só o dono muda o alvo.' });
+    const b = req.body || {};
+    const abas = (Array.isArray(b.abas) ? b.abas : [1]).map(Number).filter((n) => [1, 2].includes(n));
+    const alvo = { abas: abas.length ? abas : [1], icms: String(b.icms || '').trim(), pis: String(b.pis || '').trim(), cfop: String(b.cfop || '').trim(),
+      confirmado_pelo_contador: !!b.confirmado_pelo_contador };
+    setSetting('cplug_fiscal_alvo', JSON.stringify(alvo));
+    res.json({ alvo: fiscalAlvo() });
+  });
+  admin.post('/integracoes/cplug/fiscal/produtos/simular', (req, res) => {
+    if (!fiscalPlanRun) {
+      fiscalPlanRun = { started_at: new Date().toISOString() };
+      cplug.planProductFiscal({ alvo: fiscalAlvo(), ...cplugEnv() })
+        .then((r) => { fiscalPlan = r; })
+        .catch((e) => { fiscalPlan = { fetched_at: new Date().toISOString(), error: e.message, produtos: [] }; })
+        .finally(() => { fiscalPlanRun = null; });
+    }
+    res.json({ running: true, started_at: fiscalPlanRun.started_at });
+  });
+  const applyGuard = (req) => {
+    if (req.admin.via_api) return 'A chave do Claude não altera o CPlug: só o dono, logado no painel.';
+    if (String(req.body?.confirmar || '').trim().toUpperCase() !== 'ALTERAR NO CPLUG') return 'Digite ALTERAR NO CPLUG para confirmar.';
+    return null;
+  };
+  admin.post('/integracoes/cplug/fiscal/produtos/aplicar', async (req, res) => {
+    const bad = applyGuard(req); if (bad) return res.status(403).json({ error: bad });
+    const alvo = fiscalAlvo();
+    if (!alvo.confirmado_pelo_contador) return res.status(400).json({ error: 'Marque antes que o contador confirmou o grupo de ICMS, o de PIS/COFINS e o CFOP.' });
+    const id = String(req.body?.id || '');
+    const r = await cplug.applyProductFiscal({ id, alvo, ...cplugEnv() });
+    if (!r.nada_a_fazer) {
+      const all = fiscalBackups();
+      all.push({ n: (all.at(-1)?.n || 0) + 1, quando: new Date().toISOString(), por: req.admin.name, id: r.id, nome: r.nome, tipo: 'aplicar',
+        conferido: r.conferido, mudancas: r.mudancas.map((m) => ({ aba: m.aba, campo: m.campo, de: m.de_txt, para: m.para_txt })), antes: r.antes });
+      setSetting('cplug_fiscal_backups', JSON.stringify(all.slice(-300)));
+    }
+    const { antes, ...out } = r;
+    res.json(out);
+  });
+  admin.post('/integracoes/cplug/fiscal/produtos/desfazer', async (req, res) => {
+    const bad = applyGuard(req); if (bad) return res.status(403).json({ error: bad });
+    const all = fiscalBackups();
+    const b = all.find((x) => x.n === Number(req.body?.n) && x.tipo === 'aplicar');
+    if (!b) return res.status(404).json({ error: 'Alteração não encontrada.' });
+    const r = await cplug.applyProductFiscal({ id: b.id, restorePairs: b.antes, ...cplugEnv() });
+    all.push({ n: all.at(-1).n + 1, quando: new Date().toISOString(), por: req.admin.name, id: b.id, nome: b.nome, tipo: 'desfazer', de_n: b.n,
+      conferido: r.diferencas_inesperadas.length === 0, mudancas: [] });
+    setSetting('cplug_fiscal_backups', JSON.stringify(all.slice(-300)));
+    const { antes, ...out } = r;
+    res.json(out);
   });
   admin.get('/integracoes/cplug/caixa/diagnostico', (req, res) => {
     if (!cplugCash) throw new BusinessError('Rode o diagnóstico do caixa antes.');

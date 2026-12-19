@@ -1761,6 +1761,7 @@ async function renderIntegrations() {
       <div id="int-search">${INT.search ? cashSearchResult(INT.search) : ''}</div>
     </div>
     <div id="int-result">${r ? integrationResult(r) : ''}</div>
+    <div class="card" id="fiscal-card"><div class="empty">Carregando…</div></div>
     <div class="card" id="rede-card"><div class="empty">Carregando…</div></div>
     <div class="card" id="itau-card"><div class="empty">Carregando…</div></div>
     <div class="card" id="santander-card"><div class="empty">Carregando…</div></div>
@@ -1768,6 +1769,7 @@ async function renderIntegrations() {
     <div class="card" id="whatsapp-card"><div class="empty">Carregando…</div></div>`;
   renderWhatsappCard();
   renderRedeCard();
+  renderFiscalCard().catch(() => {});
   renderItauCard();
   renderSantanderCard();
   renderGetnetCard();
@@ -4054,3 +4056,83 @@ function openMyPassword() {
 }
 
 boot();
+
+// Correção fiscal dos produtos no CPlug (ICMS-ST): simular (só lê) e aplicar UM produto por vez, com confirmação.
+let FISCAL_RES = null;
+async function renderFiscalCard() {
+  const box = $('#fiscal-card');
+  if (!box) return;
+  const st = await api('/api/admin/integracoes/cplug/fiscal/produtos');
+  const a = st.alvo; const p = st.plan;
+  const rows = p && p.produtos ? p.produtos.filter((x) => x.mudancas.some((m) => m.muda) || x.erros.length) : [];
+  box.innerHTML = `
+    <h2 style="margin-top:0">Correção fiscal dos produtos (ICMS-ST)</h2>
+    <p class="small muted">Troca, na ficha de cada sorvete no CPlug, só o <strong>grupo de ICMS</strong>, o <strong>grupo de PIS/COFINS</strong> e o <strong>CFOP</strong>.
+      Primeiro <strong>simule</strong> (só lê, não muda nada). Depois aplique em <strong>um produto</strong>: o sistema salva, lê a ficha de novo e confere que nada
+      além desses campos mudou. Toda alteração pode ser desfeita.</p>
+    <div class="row">
+      <div class="field grow"><label>Grupo de ICMS</label><input id="fx-icms" value="${esc(a.icms)}"></div>
+      <div class="field grow"><label>Grupo de PIS/COFINS</label><input id="fx-pis" value="${esc(a.pis)}"></div>
+      <div class="field"><label>CFOP</label><input id="fx-cfop" value="${esc(a.cfop)}" style="max-width:90px"></div>
+    </div>
+    <div class="row">
+      <div class="field"><label><input type="checkbox" id="fx-aba1" ${a.abas.includes(1) ? 'checked' : ''}> Loja 1 - Centro</label></div>
+      <div class="field"><label><input type="checkbox" id="fx-aba2" ${a.abas.includes(2) ? 'checked' : ''}> Loja 2 - Buritis</label></div>
+      <div class="field"><label><input type="checkbox" id="fx-ok" ${a.confirmado_pelo_contador ? 'checked' : ''}> O contador confirmou estes valores</label></div>
+      <div class="field"><label>&nbsp;</label><button class="btn-secondary" id="fx-save">Guardar</button></div>
+    </div>
+    ${a.abas.includes(2) ? '<div class="alert alert-warn small">Loja 2: no CPlug ela está como <strong>Regime Normal</strong>. Os grupos do Simples só valem lá depois que o regime for trocado.</div>' : ''}
+    <div class="row">
+      <div class="field"><label>&nbsp;</label><button class="btn-secondary" id="fx-sim" ${st.running ? 'disabled' : ''}>${st.running ? 'Simulando… (uns 5 minutos)' : 'Simular (não altera nada)'}</button></div>
+    </div>
+    ${p ? (p.error ? `<div class="alert alert-warn small">${esc(p.error)}</div>` : `<p class="small"><strong>Simulação de ${fmtDate(String(p.fetched_at).replace('T', ' ').slice(0, 19), true)}:</strong>
+      ${p.produtos.length} sorvete(s) lidos (NCM ${esc(p.ncm)}); <strong>${p.a_mudar}</strong> a corrigir; ${p.ja_certos} já certos.${p.erros.length ? ` Erros: ${esc(p.erros.join('; '))}` : ''}</p>
+      <details class="small"><summary>Ver produto a produto (${rows.length})</summary><table class="small"><thead><tr><th>Id</th><th>Produto</th><th>Loja</th><th>Campo</th><th>Hoje</th><th>Vai ficar</th></tr></thead><tbody>
+      ${rows.map((x) => (x.erros.length ? `<tr><td>${esc(x.id)}</td><td>${esc(x.nome)}</td><td colspan="4" class="text-danger">${esc(x.erros.join('; '))}</td></tr>`
+        : x.mudancas.filter((m) => m.muda).map((m, i) => `<tr><td>${i ? '' : esc(x.id)}</td><td>${i ? '' : esc(x.nome)}</td><td>Loja ${m.aba}</td><td>${esc(m.tipo.toUpperCase())}</td><td>${esc(m.de_txt)}</td><td>${esc(m.para_txt)}</td></tr>`).join(''))).join('')}
+      </tbody></table></details>`) : ''}
+    <h3 style="margin-bottom:4px">Aplicar em um produto</h3>
+    <div class="row">
+      <div class="field"><label>Id do produto</label><input id="fx-id" style="max-width:110px" placeholder="ex.: 42"></div>
+      <div class="field"><label>&nbsp;</label><button id="fx-apply" ${a.confirmado_pelo_contador ? '' : 'disabled'}>Aplicar neste produto</button></div>
+    </div>
+    ${a.confirmado_pelo_contador ? '' : '<p class="small muted">O botão libera quando a caixa "O contador confirmou estes valores" estiver marcada e guardada.</p>'}
+    <div id="fx-res">${FISCAL_RES ? fiscalApplyResult(FISCAL_RES) : ''}</div>
+    ${st.aplicados.length ? `<details class="small" open><summary>Alterações feitas (${st.aplicados.length})</summary><table class="small"><thead><tr><th>#</th><th>Quando</th><th>Quem</th><th>Produto</th><th>O quê</th><th>Conferido</th><th></th></tr></thead><tbody>
+      ${st.aplicados.slice().reverse().map((b) => `<tr><td>${b.n}</td><td>${fmtDate(String(b.quando).replace('T', ' ').slice(0, 19), true)}</td><td>${esc(b.por || '')}</td><td>${esc(b.id)} ${esc(b.nome || '')}</td>
+        <td>${b.tipo === 'desfazer' ? `desfez a nº ${b.de_n}` : b.mudancas.map((m) => `Loja ${m.aba}: ${esc(m.de)} → ${esc(m.para)}`).join('<br>')}</td><td>${b.conferido ? '✅' : '⚠️'}</td>
+        <td>${b.tipo === 'aplicar' ? `<button class="btn-secondary btn-xs" data-undo="${b.n}">Desfazer</button>` : ''}</td></tr>`).join('')}</tbody></table></details>` : ''}`;
+  const alvo = () => ({ icms: $('#fx-icms').value, pis: $('#fx-pis').value, cfop: $('#fx-cfop').value,
+    abas: [$('#fx-aba1').checked ? 1 : null, $('#fx-aba2').checked ? 2 : null].filter(Boolean), confirmado_pelo_contador: $('#fx-ok').checked });
+  $('#fx-save').addEventListener('click', () => guard(async () => { await api('/api/admin/integracoes/cplug/fiscal/produtos/alvo', { method: 'PUT', body: alvo() }); toast('Guardado.'); renderFiscalCard(); }));
+  $('#fx-sim').addEventListener('click', () => guard(async () => {
+    await api('/api/admin/integracoes/cplug/fiscal/produtos/simular', { method: 'POST', body: {} });
+    const poll = async () => { const x = await api('/api/admin/integracoes/cplug/fiscal/produtos'); if (x.running) setTimeout(() => poll().catch(() => {}), 8000); else renderFiscalCard(); };
+    renderFiscalCard(); setTimeout(() => poll().catch(() => {}), 8000);
+  }));
+  const ask = (msg) => { const t = prompt(`${msg}\n\nPara confirmar, digite: ALTERAR NO CPLUG`); return t && t.trim().toUpperCase() === 'ALTERAR NO CPLUG' ? t : null; };
+  $('#fx-apply').addEventListener('click', () => guard(async () => {
+    const id = $('#fx-id').value.trim();
+    if (!/^\d+$/.test(id)) return toast('Informe o id do produto (número).', 'error');
+    const c = ask(`Alterar no CPlug o produto ${id}: grupo de ICMS, PIS/COFINS e CFOP (${alvo().abas.map((n) => `Loja ${n}`).join(' e ')}).`);
+    if (!c) return;
+    const btn = $('#fx-apply'); btn.disabled = true; btn.textContent = 'Alterando e conferindo…';
+    try { FISCAL_RES = await api('/api/admin/integracoes/cplug/fiscal/produtos/aplicar', { method: 'POST', body: { id, confirmar: c } }); } finally { btn.disabled = false; btn.textContent = 'Aplicar neste produto'; }
+    renderFiscalCard();
+  }));
+  box.querySelectorAll('[data-undo]').forEach((b) => b.addEventListener('click', () => guard(async () => {
+    const c = ask(`Desfazer a alteração nº ${b.dataset.undo} (volta a ficha como estava antes).`);
+    if (!c) return;
+    FISCAL_RES = await api('/api/admin/integracoes/cplug/fiscal/produtos/desfazer', { method: 'POST', body: { n: Number(b.dataset.undo), confirmar: c } });
+    renderFiscalCard();
+  })));
+}
+function fiscalApplyResult(r) {
+  if (r.nada_a_fazer) return `<div class="alert small">Produto ${esc(r.id)} ${esc(r.nome)} já está com esses valores. Nada foi enviado.</div>`;
+  const ok = r.conferido;
+  return `<div class="alert ${ok ? '' : 'alert-warn'} small"><strong>${esc(r.id)} ${esc(r.nome)}:</strong>
+    ${ok ? 'alterado e conferido — só os campos fiscais mudaram.' : (r.mudou_certo ? 'os campos fiscais mudaram, mas outros campos também ficaram diferentes — confira no CPlug e, se preciso, desfaça.' : 'o CPlug NÃO gravou o que foi pedido — confira no CPlug.')}
+    ${r.mensagens && r.mensagens.length ? `<br>Mensagens do CPlug: ${esc(r.mensagens.join(' · '))}` : ''}
+    ${r.diferencas_inesperadas && r.diferencas_inesperadas.length ? `<br>Outros campos diferentes: ${r.diferencas_inesperadas.map((d) => `${esc(d.campo)}: "${esc(d.antes)}" → "${esc(d.depois)}"`).join('; ')}` : ''}
+    ${r.depois ? `<br>Agora: ${Object.entries(r.depois.abas || {}).map(([n, x]) => `Loja ${n}: ${esc(x.icms)} · CFOP ${esc(String(x.cfop || '').slice(0, 4))}`).join(' | ')}` : ''}</div>`;
+}

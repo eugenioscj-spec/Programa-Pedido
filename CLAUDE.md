@@ -269,6 +269,14 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     igual. Naturezas de Operações: nenhuma regra cadastrada. NFC-e PENDENTES (não transmitidas) desde 01/11: 23 Loja 1, 12
     Loja 2. Suprema Farma tem NF-e 11 (Loja 1, 11:35) E NF-e 54 (Loja 2, 12:25), mesmo valor R$ 1.496,88 no mesmo dia (2 notas
     para 1 venda?). Lista dos produtos: scratchpad produtos-fiscal-cplug.csv (não vai ao repo).
+    CORREÇÃO preparada (19/12, pedido do dono): Integrações → "Correção fiscal dos produtos (ICMS-ST)". `cplug.formPairs` monta o
+    corpo do #product-form igual ao navegador (POST /sistema/produto/salvar/{id}); `planProductFiscal` = SIMULAR (só lê; o
+    Claude pode rodar: POST /integracoes/cplug/fiscal/produtos/simular); `applyProductFiscal` = troca SÓ tax_groups[aba]
+    [id_icms_grupo|id_pis_cofins_grupo|cfop], salva, relê e confere (diferencas_inesperadas); desfazer = reenvia o corpo de
+    antes. APLICAR/DESFAZER só o dono logado (via_api → 403; texto "ALTERAR NO CPLUG"; exige "contador confirmou" marcado no
+    alvo, settings cplug_fiscal_alvo; histórico + corpo anterior em settings cplug_fiscal_backups). Alvo padrão: aba 1 (Loja 1),
+    ICMS "(SN) Substituição Tributaria 22011000, 21050010 CST 060, 08119000", PIS "(SN) Substituição Tributaria 22011000, CST 060,
+    08119000", CFOP 5405 (o CPlug só lista o 5405 depois de trocar o grupo; vai pelo código). Loja 2 só depois do CRT.
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e
     alertas, relatório automático de segunda-feira, cópia de segurança fora do Render, feriados no "dia útil".
