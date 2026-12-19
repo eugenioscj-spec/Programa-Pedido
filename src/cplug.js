@@ -861,6 +861,142 @@ async function exploreFiscal({ empresa, usuario, senha, base, fetchImpl, wait = 
   return { fetched_at: new Date().toISOString(), nfe: nfeNumero, stores, pages, requests: maxRequests - budget };
 }
 
+// ---------- 2ª leitura fiscal (19/12/2026): regime das lojas, grupos de ICMS, TODOS os produtos e XML das notas ----------
+// Linhas da lista de notas (/sistema/nfe ou /sistema/nfe/lista/saidas): número, venda, modelo, cliente, data, valor, situação, XML.
+function parseNfeRows(html, pageUrl) {
+  const out = [];
+  for (const m of String(html).matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
+    const row = m[1];
+    const id = (row.match(/\/sistema\/nfe\/editar\/(\d+)/) || [])[1];
+    if (!id) continue;
+    const cells = [...row.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map((c) => text(c[1])).filter((c) => c !== '');
+    const xmlA = [...row.matchAll(/<a\b([^>]*)>/gi)].map((a) => a[1]).find((a) => /XML/i.test(a) && /href=/.test(a));
+    let xml = null;
+    if (xmlA) { try { const u = new URL(decode((xmlA.match(/href=["']([^"']+)/) || [])[1]), pageUrl); xml = u.pathname + u.search; } catch { /* sem link */ } }
+    const modelo = cells.find((c) => /^NFC?e$/i.test(c)) || null;
+    out.push({ id, numero: cells[0] || null, venda: cells[1] || null, modelo, cliente: cells[modelo ? cells.indexOf(modelo) + 2 : 3] || null,
+      data: cells.find((c) => /\d{2}\/\d{2}\/\d{4}/.test(c)) || null, valor: cells.find((c) => /^R\$/.test(c)) || null,
+      situacao: cells.find((c) => /transmitida|pendente|cancelada|inutilizada|sucesso|processamento/i.test(c)) || null, xml });
+  }
+  return out;
+}
+// Ficha do produto: o essencial por loja (aba tax_groups[n]).
+function productFiscal(html) {
+  const f = fieldValues(html);
+  const val = (name) => { const x = f.find((y) => y.name === name); return x ? x.value.replace(/^[^=]*= /, '') : null; };
+  const nm = (String(html).match(/name=["']name["'][^>]*value=["']([^"']*)|value=["']([^"']*)["'][^>]*name=["']name["']/) || []);
+  const abas = {};
+  for (const n of [1, 2, 3, 4]) {
+    if (!f.some((y) => y.name.startsWith(`tax_groups[${n}]`))) continue;
+    abas[n] = { icms: val(`tax_groups[${n}][id_icms_grupo]`), pis_cofins: val(`tax_groups[${n}][id_pis_cofins_grupo]`), cfop: val(`tax_groups[${n}][cfop]`) };
+  }
+  return { nome: decode(nm[1] || nm[2] || ''), ncm: (val('id_ncm') || '').slice(0, 8), cest: (val('id_cest') || '').slice(0, 7), origem: (val('id_icms_origem_mercadoria') || '').slice(0, 1), abas };
+}
+
+async function auditFiscal({ empresa, usuario, senha, base, fetchImpl, wait = sleep, gap = 1500, maxRequests = 330, desde = '01/11/2026', ate = '', nfceAmostra = 3 } = {}) {
+  if (!empresa || !usuario || !senha) throw new CplugError('Faltam as variáveis CPLUG_EMPRESA, CPLUG_USUARIO e CPLUG_SENHA no servidor.');
+  const s = createSession({ base, fetchImpl });
+  const pages = [];
+  const keep = (name, html) => { if (pages.length < 40) pages.push({ name, html: redactHtml(html).slice(0, MAX_PAGE) }); };
+  const home = await signIn(s, { empresa, usuario, senha, keep, pages });
+  let companies = parseCompanies(home.html);
+  if (!companies.length) companies = [{ id: null, name: 'Empresa atual' }];
+  let budget = maxRequests;
+  const get = async (path, opts = {}) => {
+    if (budget <= 0) throw new CplugError('Limite de telas da leitura atingido.');
+    const pth = new URL(path, 'https://x').pathname;
+    if (FISCAL_BLOCK.test(pth)) throw new CplugError(`Endereço recusado (não é só leitura): ${path}`);
+    budget -= 1; await wait(gap); return s.request(path, { method: 'GET', ...opts });
+  };
+  const fim = ate || (() => { const d = new Date(Date.now() - 4 * 3600e3); return `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`; })();
+  const out = { fetched_at: null, desde, ate: fim, empresas: [], grupos_icms: [], produtos: [], erros: [] };
+  const tryDo = async (label, fn) => { try { await fn(); } catch (e) { out.erros.push(`${label}: ${e.message}`); } };
+
+  for (const c of companies) {
+    const emp = { id: c.id, name: c.name, dados: [], notas: [], pendentes: [], xml: [] };
+    await tryDo(`${c.name}: escolher empresa`, async () => { if (c.id !== null) await s.request(`/sistema/empresa/escolhida/${c.id}/back`, { referer: '/sistema' }); });
+    // Regime tributário e dados fiscais da empresa
+    await tryDo(`${c.name}: dados da empresa`, async () => {
+      const r = await get('/sistema/empresa/editar', { referer: '/sistema' });
+      keep(`loja-${c.id}-empresa-editar`, r.html);
+      emp.dados = fieldValues(r.html).filter((f) => /crt|regime|simples|tribut|cnpj|^ie$|inscri|razao|nome|fantasia|cnae|uf|estado/i.test(`${f.name} ${f.label}`)).slice(0, 40);
+    });
+    if (c === companies[0]) {
+      await tryDo('filiais', async () => {
+        const r = await get('/sistema/empresa', { referer: '/sistema' });
+        keep('empresa-filiais', r.html);
+        out.filiais = tables(r.html).slice(0, 3).map((t) => ({ head: t.head, rows: t.rows.slice(0, 10) }));
+      });
+      // Grupos de ICMS: lista e o detalhe de cada um (CSOSN/CST)
+      await tryDo('grupos de ICMS', async () => {
+        const r = await get('/sistema/grupo-icms', { referer: '/sistema/configuracoes-fiscais' });
+        keep('grupo-icms', r.html);
+        const ids = [...new Set([...r.html.matchAll(/\/sistema\/grupo-icms\/editar\/(\d+)/g)].map((m) => m[1]))].slice(0, 15);
+        for (const id of ids) {
+          await tryDo(`grupo ICMS ${id}`, async () => {
+            const g = await get(`/sistema/grupo-icms/editar/${id}`, { referer: '/sistema/grupo-icms' });
+            if (out.grupos_icms.length < 2) keep(`grupo-icms-${id}`, g.html);
+            out.grupos_icms.push({ id, campos: fieldValues(g.html).filter((f) => !/^_/.test(f.name)).slice(0, 40) });
+          });
+        }
+      });
+      // TODOS os produtos: as páginas da lista e a ficha de cada um
+      await tryDo('produtos', async () => {
+        const ids = new Map();
+        for (let page = 1; page <= 12; page += 1) {
+          const r = await get(`/sistema/produtos?order_col=code&order=asc&index_service=0&page=${page}`, { referer: '/sistema/produtos' });
+          if (page === 1) keep('produtos-p1', r.html);
+          const before = ids.size;
+          for (const m of r.html.matchAll(/\/sistema\/produto\/editar\/(\d+)/g)) ids.set(m[1], true);
+          if (ids.size === before) break;
+          const last = Math.max(1, ...[...r.html.matchAll(/[?&](?:amp;)?page=(\d+)/g)].map((x) => Number(x[1])));
+          if (page >= last) break;
+        }
+        out.produtos_total = ids.size;
+        for (const id of ids.keys()) {
+          if (budget <= 25) { out.erros.push(`Produtos: parei em ${out.produtos.length} de ${ids.size} (limite de telas).`); break; }
+          await tryDo(`produto ${id}`, async () => {
+            const r = await get(`/sistema/produto/editar/${id}`, { referer: '/sistema/produtos' });
+            out.produtos.push({ id, ...productFiscal(r.html) });
+          });
+        }
+      });
+    }
+    // Notas fiscais do período: NF-e (55) todas, NFC-e (65) só uma amostra; e as pendentes
+    for (const [mod, max] of [['55', 50], ['65', nfceAmostra]]) {
+      await tryDo(`${c.name}: lista de notas ${mod}`, async () => {
+        const q = new URLSearchParams({ mod, dhEmi_start: desde, dhEmi_end: fim });
+        const r = await get(`/sistema/nfe/lista/saidas?${q}`, { referer: '/sistema/nfe' });
+        keep(`loja-${c.id}-notas-${mod}`, r.html);
+        const rows = parseNfeRows(r.html, r.url);
+        emp.notas.push(...rows.map((x) => ({ ...x, mod })));
+        for (const row of rows.filter((x) => x.xml && /transmitida/i.test(x.situacao || '')).slice(0, max)) {
+          await tryDo(`XML ${row.numero}`, async () => {
+            const f = await get(row.xml, { referer: '/sistema/nfe', binary: true });
+            const body = f.buffer.toString('utf8');
+            if (/<nfeProc|<NFe\b/.test(body)) {
+              const x = parseNfeXml(body);
+              const resumo = {};
+              for (const it of x.items) { const k = `CFOP ${it.cfop} / ${it.csosn ? `CSOSN ${it.csosn}` : `CST ${it.cst}`} / CEST ${it.cest || '—'}`; resumo[k] = (resumo[k] || 0) + 1; }
+              emp.xml.push({ numero: x.numero, modelo: x.modelo, serie: x.serie, natureza: x.natureza, crt: x.crt, emissao: x.emissao, itens: x.items.length, resumo, items: x.items.slice(0, 30) });
+            } else emp.xml.push({ numero: row.numero, erro: `não veio XML (${f.status}, ${f.type})` });
+          });
+        }
+      });
+    }
+    await tryDo(`${c.name}: notas pendentes`, async () => {
+      const q = new URLSearchParams({ status: '1', dhEmi_start: desde, dhEmi_end: fim });
+      const r = await get(`/sistema/nfe/lista/saidas?${q}`, { referer: '/sistema/nfe' });
+      emp.pendentes = parseNfeRows(r.html, r.url).map(({ xml, ...x }) => x);
+    });
+    out.empresas.push(emp);
+  }
+  out.fetched_at = new Date().toISOString();
+  out.requests = maxRequests - budget;
+  out.pages = pages;
+  return out;
+}
+
 // Resumo em linguagem simples (sem as páginas).
 function summarizeFiscal(r) {
   const out = { fetched_at: r.fetched_at, requests: r.requests, lojas: [] };
@@ -1007,4 +1143,4 @@ async function fetchCash({ date, empresa, usuario, senha, base, fetchImpl, wait 
   return { date, fetched_at: new Date().toISOString(), stores };
 }
 
-module.exports = { exploreFiscal, summarizeFiscal, parseNfeXml, fieldValues, parseExtratoMoves, extratoUrl, summarizeSearch, searchCash, keywordHits, ajaxUrls, fetchCash, parseCashPdf, pdfLines, CASH_COLS, exploreCash, cashLinks, forms, fetchDay, parseProducts, parsePayments, dataArrays, parseCompanies, tables, cents, qty, formToken, redactHtml, CplugError };
+module.exports = { auditFiscal, parseNfeRows, productFiscal, exploreFiscal, summarizeFiscal, parseNfeXml, fieldValues, parseExtratoMoves, extratoUrl, summarizeSearch, searchCash, keywordHits, ajaxUrls, fetchCash, parseCashPdf, pdfLines, CASH_COLS, exploreCash, cashLinks, forms, fetchDay, parseProducts, parsePayments, dataArrays, parseCompanies, tables, cents, qty, formToken, redactHtml, CplugError };

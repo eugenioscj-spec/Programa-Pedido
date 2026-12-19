@@ -329,3 +329,14 @@ test('configuração fiscal: só abre telas (GET), lê campos fiscais, ficha do 
   assert.ok(!JSON.stringify(r).includes('certa'));
   assert.equal(summarizeFiscal(r).lojas[0].nfe.xml.items.length, 1);
 });
+
+test('leitura fiscal completa: linha da lista de notas e ficha do produto por loja', () => {
+  const { parseNfeRows, productFiscal } = require('../src/cplug');
+  const rows = parseNfeRows(`<table><tr><td>11255</td><td>26882</td><td>NFCe</td><td>1</td><td>Consumidor Final - Padrão</td><td>18/12/2026 - 20:07</td><td>R$ 4,00</td><td>Transmitida</td>
+    <td><a href="/sistema/nfe/editar/26812">e</a><a title="XML da Nota" href="https://connectplug.com.br/file/abc/download" download>x</a></td></tr></table>`, 'https://connectplug.com.br/sistema/nfe');
+  assert.deepEqual([rows[0].numero, rows[0].modelo, rows[0].situacao, rows[0].xml], ['11255', 'NFCe', 'Transmitida', '/file/abc/download']);
+  const p = productFiscal(`<input name="name" value="SENSA CLASSICO"><select name="id_ncm"><option value="1" selected>21050010 - Sorvetes</option></select>
+    <select name="tax_groups[1][id_icms_grupo]"><option value="6" selected>(SN) Tributado Integralmente</option></select>
+    <select name="tax_groups[1][cfop]"><option value="5102" selected>5102 - Venda</option></select>`);
+  assert.deepEqual(p, { nome: 'SENSA CLASSICO', ncm: '21050010', cest: '', origem: '', abas: { 1: { icms: '(SN) Tributado Integralmente', pis_cofins: null, cfop: '5102 - Venda' } } });
+});

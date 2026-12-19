@@ -1077,14 +1077,14 @@ function createApp(db, { testMode = false, whatsappLib = null } = {}) {
   let cplugFiscal = null; let cplugFiscalRun = null;
   const fiscalState = () => ({ running: !!cplugFiscalRun, started_at: cplugFiscalRun ? cplugFiscalRun.started_at : null,
     finished_at: cplugFiscal ? cplugFiscal.fetched_at : null, error: cplugFiscal ? cplugFiscal.error || null : null,
-    summary: cplugFiscal && !cplugFiscal.error ? cplug.summarizeFiscal(cplugFiscal) : null });
+    summary: cplugFiscal && !cplugFiscal.error ? (cplugFiscal.empresas ? { ...cplugFiscal, pages: undefined } : cplug.summarizeFiscal(cplugFiscal)) : null });
   admin.get('/integracoes/cplug/fiscal', (req, res) => res.json(fiscalState()));
   admin.post('/integracoes/cplug/fiscal', (req, res) => {
     const nfeNumero = /^\d{1,9}$/.test(String(req.body?.nfe || '')) ? String(req.body.nfe) : '11';
     const nfeChave = /^\d{44}$/.test(String(req.body?.chave || '')) ? String(req.body.chave) : '';
     if (!cplugFiscalRun) {
       cplugFiscalRun = { started_at: new Date().toISOString() };
-      cplug.exploreFiscal({ nfeNumero, nfeChave, ...cplugEnv() })
+      (req.body?.modo === 'completa' ? cplug.auditFiscal({ ...cplugEnv() }) : cplug.exploreFiscal({ nfeNumero, nfeChave, ...cplugEnv() }))
         .then((r) => { cplugFiscal = r; })
         .catch((e) => { cplugFiscal = { fetched_at: new Date().toISOString(), error: e.message, stores: [], pages: e.pages || [] }; })
         .finally(() => { cplugFiscalRun = null; });
