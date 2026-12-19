@@ -136,7 +136,7 @@ function createApp(db, { testMode = false, whatsappLib = null } = {}) {
   // Acesso do Claude (assistente), autorizado pelo dono em 17/12/2026: chave CLAUDE_API_KEY no Render (mín. 32 caracteres),
   // enviada no cabeçalho X-API-Key. LÊ tudo (GET) e só roda as ações combinadas (CLAUDE_ACOES): robôs de consulta do CPlug
   // e o relatório de caixa no WhatsApp para o dono/contatos (nunca para o grupo). Fica no Registro de alterações como "Claude".
-  const CLAUDE_ACOES = new Set(['/integracoes/cplug/caixa', '/integracoes/cplug/caixa/procurar', '/integracoes/cplug/testar',
+  const CLAUDE_ACOES = new Set(['/integracoes/cplug/caixa', '/integracoes/cplug/caixa/procurar', '/integracoes/cplug/testar', '/integracoes/cplug/fiscal',
     '/lojas/caixas/buscar', '/integracoes/whatsapp/caixa/enviar']);
   function claudeKeyOk(req) {
     const want = process.env.CLAUDE_API_KEY || '';
@@ -1072,6 +1072,29 @@ function createApp(db, { testMode = false, whatsappLib = null } = {}) {
     if (!cplugSearch) throw new BusinessError('Rode a procura antes.');
     res.attachment(`procura-reforco-cplug-${cplugSearch.date}.json`);
     res.type('application/json').send(JSON.stringify(cplugSearch, null, 1));
+  });
+  // Configuração fiscal do CPlug (só leitura): Configurações Fiscais, ficha de alguns produtos e XML de uma NF-e.
+  let cplugFiscal = null; let cplugFiscalRun = null;
+  const fiscalState = () => ({ running: !!cplugFiscalRun, started_at: cplugFiscalRun ? cplugFiscalRun.started_at : null,
+    finished_at: cplugFiscal ? cplugFiscal.fetched_at : null, error: cplugFiscal ? cplugFiscal.error || null : null,
+    summary: cplugFiscal && !cplugFiscal.error ? cplug.summarizeFiscal(cplugFiscal) : null });
+  admin.get('/integracoes/cplug/fiscal', (req, res) => res.json(fiscalState()));
+  admin.post('/integracoes/cplug/fiscal', (req, res) => {
+    const nfeNumero = /^\d{1,9}$/.test(String(req.body?.nfe || '')) ? String(req.body.nfe) : '11';
+    const nfeChave = /^\d{44}$/.test(String(req.body?.chave || '')) ? String(req.body.chave) : '';
+    if (!cplugFiscalRun) {
+      cplugFiscalRun = { started_at: new Date().toISOString() };
+      cplug.exploreFiscal({ nfeNumero, nfeChave, ...cplugEnv() })
+        .then((r) => { cplugFiscal = r; })
+        .catch((e) => { cplugFiscal = { fetched_at: new Date().toISOString(), error: e.message, stores: [], pages: e.pages || [] }; })
+        .finally(() => { cplugFiscalRun = null; });
+    }
+    res.json(fiscalState());
+  });
+  admin.get('/integracoes/cplug/fiscal/diagnostico', (req, res) => {
+    if (!cplugFiscal) throw new BusinessError('Rode a leitura fiscal antes.');
+    res.attachment('cplug-configuracao-fiscal.json');
+    res.type('application/json').send(JSON.stringify(cplugFiscal, null, 1));
   });
   admin.get('/integracoes/cplug/caixa/diagnostico', (req, res) => {
     if (!cplugCash) throw new BusinessError('Rode o diagnóstico do caixa antes.');

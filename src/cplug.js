@@ -706,6 +706,173 @@ function summarizeSearch(r) {
   return { verdict, totals, rows: rows.slice(0, 60), pages: (r.found || []).slice(0, 20), requests: r.requests || 0 };
 }
 
+// ---------- Configuração FISCAL do CPlug (só leitura), pedido do dono em 19/12/2026 ----------
+// O contador avisou que o XML das NF-e sai "tudo como tributado" (CFOP 5102 / CSOSN 102) e sem o CFOP de ST, mesmo
+// com a opção certa escolhida na tela. Aqui o robô SÓ ABRE (GET) as telas Configurações Fiscais, Produtos (alguns
+// produtos) e NF-e, e baixa o XML de uma nota, para mostrar onde está a regra que manda no XML. Nunca envia formulário.
+const FISCAL_BLOCK = /logout|sair|excluir|delete|destroy|remover|apagar|cancel|estorn|abrir|fechar|reabrir|transmit|enviar|emitir|inutiliz|duplicar|clonar|copiar|gerar|importar|salvar|store|update|novo|nova|create|carta-de-correcao|cce/i;
+const FISCAL_RE = /cfop|csosn|\bcst\b|cest|ncm|icms|substitu|\bst\b|regime|natureza|tribut|\bcrt\b|origem|fiscal|aliq|al[ií]quota|benef|fcp|mva|pis|cofins|ipi|ibs|cbs/i;
+
+// Todos os campos da página (dentro ou fora de <form>), com o rótulo e o valor escolhido.
+function fieldValues(html) {
+  const h = String(html);
+  const attr = (a, n) => (a.match(new RegExp(`\\b${n}=["']([^"']*)["']`, 'i')) || [])[1] || '';
+  const labels = new Map();
+  for (const m of h.matchAll(/<label\b([^>]*)>([\s\S]*?)<\/label>/gi)) { const f = attr(m[1], 'for'); if (f) labels.set(f, text(m[2])); }
+  const near = (idx) => { // rótulo mais próximo antes do campo
+    const before = h.slice(Math.max(0, idx - 600), idx);
+    const ls = [...before.matchAll(/<label\b[^>]*>([\s\S]*?)<\/label>/gi)];
+    return ls.length ? text(ls[ls.length - 1][1]) : '';
+  };
+  const out = [];
+  for (const m of h.matchAll(/<input\b([^>]*)>/gi)) {
+    const a = m[1]; const name = attr(a, 'name'); const id = attr(a, 'id');
+    const type = (attr(a, 'type') || 'text').toLowerCase();
+    if (!name || ['hidden', 'submit', 'button', 'password'].includes(type) || /token|senha|password/i.test(name)) continue;
+    const value = (type === 'checkbox' || type === 'radio') ? (/\bchecked\b/i.test(a) ? `marcado (${decode(attr(a, 'value'))})` : null) : decode(attr(a, 'value'));
+    if (value === null) continue;
+    out.push({ name, label: labels.get(id) || near(m.index), value });
+  }
+  for (const m of h.matchAll(/<select\b([^>]*)>([\s\S]*?)<\/select>/gi)) {
+    const name = attr(m[1], 'name'); const id = attr(m[1], 'id');
+    if (!name) continue;
+    const opts = [...m[2].matchAll(/<option\b([^>]*)>([\s\S]*?)<\/option>/gi)];
+    const sel = opts.filter((o) => /\bselected\b/i.test(o[1]));
+    out.push({ name, label: labels.get(id) || near(m.index), value: sel.length ? sel.map((o) => `${decode(attr(o[1], 'value'))} = ${text(o[2])}`).join(' | ') : '(nada escolhido)' });
+  }
+  for (const m of h.matchAll(/<textarea\b([^>]*)>([\s\S]*?)<\/textarea>/gi)) {
+    const name = attr(m[1], 'name'); if (!name || /token/i.test(name)) continue;
+    out.push({ name, label: labels.get(attr(m[1], 'id')) || near(m.index), value: text(m[2]).slice(0, 300) });
+  }
+  return out;
+}
+const fiscalOnly = (fields) => fields.filter((f) => FISCAL_RE.test(`${f.name} ${f.label}`) || /^(5|6)\d{3}\b|^\d{3}\b.*(simples|tribut|substitu)/i.test(f.value));
+
+// Links internos de uma página que valem abrir para ler (sem ação perigosa).
+function readLinks(html, pageUrl, re) {
+  const out = new Map();
+  for (const m of String(html).matchAll(/<a\b[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+    let x; try { x = new URL(decode(m[1]), pageUrl); } catch { continue; }
+    if (x.host !== new URL(pageUrl).host || !/^\/sistema\//.test(x.pathname) || FISCAL_BLOCK.test(x.pathname)) continue;
+    const label = text(m[2]);
+    if (re.test(`${x.pathname} ${norm(label)}`)) { const k = x.pathname + x.search; if (!out.has(k)) out.set(k, label); }
+  }
+  return [...out].map(([path, label]) => ({ path, label }));
+}
+// Endereços citados em JSON/HTML (listas DataTables trazem os botões como texto).
+function hrefsIn(raw) {
+  return [...String(raw).replace(/\\\//g, '/').matchAll(/(?:https?:\/\/[^"'\s<>]+)?(\/sistema\/[^"'\s<>\\]+)/g)].map((m) => decode(m[1]));
+}
+
+// XML da NF-e: o que a Sefaz recebeu, item a item.
+function parseNfeXml(xml) {
+  const x = String(xml);
+  const tag = (src, t) => (src.match(new RegExp(`<${t}>([^<]*)</${t}>`)) || [])[1] || null;
+  const ide = (x.match(/<ide>([\s\S]*?)<\/ide>/) || [])[1] || '';
+  const emit = (x.match(/<emit>([\s\S]*?)<\/emit>/) || [])[1] || '';
+  const items = [...x.matchAll(/<det\b[^>]*>([\s\S]*?)<\/det>/g)].map((m) => {
+    const d = m[1]; const icms = (d.match(/<ICMS>([\s\S]*?)<\/ICMS>/) || [])[1] || '';
+    return { codigo: tag(d, 'cProd'), produto: tag(d, 'xProd'), ncm: tag(d, 'NCM'), cest: tag(d, 'CEST'), cfop: tag(d, 'CFOP'),
+      grupo_icms: (icms.match(/<(ICMS\w+)>/) || [])[1] || null, orig: tag(icms, 'orig'), csosn: tag(icms, 'CSOSN'), cst: tag(icms, 'CST'),
+      vBCSTRet: tag(icms, 'vBCSTRet'), vICMSSTRet: tag(icms, 'vICMSSTRet'), valor: tag(d, 'vProd') };
+  });
+  return { numero: tag(ide, 'nNF'), serie: tag(ide, 'serie'), modelo: tag(ide, 'mod'), natureza: tag(ide, 'natOp'), emissao: tag(ide, 'dhEmi'),
+    emitente: tag(emit, 'xNome'), crt: tag(emit, 'CRT'), versao: (x.match(/versao="([^"]+)"/) || [])[1] || null, items };
+}
+
+async function exploreFiscal({ empresa, usuario, senha, base, fetchImpl, wait = sleep, gap = 2500, nfeNumero = '11', nfeChave = '', maxRequests = 70 } = {}) {
+  if (!empresa || !usuario || !senha) throw new CplugError('Faltam as variáveis CPLUG_EMPRESA, CPLUG_USUARIO e CPLUG_SENHA no servidor.');
+  const s = createSession({ base, fetchImpl });
+  const pages = [];
+  const keep = (name, html) => { if (pages.length < 70) pages.push({ name, html: redactHtml(html).slice(0, MAX_PAGE) }); };
+  const home = await signIn(s, { empresa, usuario, senha, keep, pages });
+  let companies = parseCompanies(home.html);
+  if (!companies.length) companies = [{ id: null, name: 'Empresa atual' }];
+  let budget = maxRequests;
+  const get = async (path, opts = {}) => {
+    if (budget <= 0) throw new CplugError('Limite de telas da leitura atingido.');
+    if (FISCAL_BLOCK.test(new URL(path, 'https://x').pathname)) throw new CplugError(`Endereço recusado (não é só leitura): ${path}`);
+    budget -= 1; await wait(gap); return s.request(path, { method: 'GET', ...opts });
+  };
+  const look = (name, r) => { keep(name, r.html); return { path: new URL(r.url).pathname, status: r.status, title: text((r.html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || ''),
+    headings: [...r.html.matchAll(/<h[1-5]\b[^>]*>([\s\S]*?)<\/h[1-5]>/gi)].map((h) => text(h[1])).filter(Boolean).slice(0, 12),
+    fiscal: fiscalOnly(fieldValues(r.html)).slice(0, 80) }; };
+  const stores = [];
+  for (const c of companies) {
+    const st = { id: c.id, name: c.name, config: [], produtos: [], nfe: null, errors: [] };
+    try {
+      if (c.id !== null) await s.request(`/sistema/empresa/escolhida/${c.id}/back`, { referer: '/sistema' });
+      // 1) Configurações Fiscais e as abas/telas ligadas (natureza de operação, regras, tributação…)
+      const cfg = await get('/sistema/configuracoes-fiscais', { referer: '/sistema' });
+      st.config.push(look(`loja-${c.id}-configuracoes-fiscais`, cfg));
+      const subs = readLinks(cfg.html, cfg.url, /fiscal|tribut|natureza|regra|cfop|csosn|cst|nfe|nfc|imposto|operac/i)
+        .filter((l) => l.path.split('?')[0] !== '/sistema/configuracoes-fiscais').slice(0, 8);
+      for (const l of subs) {
+        try { const r = await get(l.path, { referer: '/sistema/configuracoes-fiscais' }); st.config.push({ link: l.label, ...look(`loja-${c.id}${l.path.replace(/[/?&=]/g, '-').slice(0, 80)}`, r) }); }
+        catch (e) { st.errors.push(`${l.path}: ${e.message}`); }
+      }
+      for (const u of ajaxUrls(cfg.html, cfg.url).slice(0, 3)) {
+        try { const r = await get(u, { referer: '/sistema/configuracoes-fiscais', ajax: true }); keep(`loja-${c.id}-lista${u.replace(/[/?&=]/g, '-').slice(0, 60)}`, r.html);
+          st.config.push({ lista: u, status: r.status, itens: dataArrays(r.html).slice(0, 2).map((d) => d.slice(0, 30)) }); } catch (e) { st.errors.push(`${u}: ${e.message}`); }
+      }
+      // 2) Produtos: a lista e a ficha de alguns sorvetes da nota (a aba fiscal fica na ficha)
+      if (c === companies[0]) {
+        const pl = await get('/sistema/produtos', { referer: '/sistema' });
+        keep(`loja-${c.id}-produtos`, pl.html);
+        let raw = pl.html; const lists = [];
+        for (const u of ajaxUrls(pl.html, pl.url).slice(0, 2)) {
+          const sep = u.includes('?') ? '&' : '?';
+          try { const r = await get(`${u}${sep}draw=1&start=0&length=200&search%5Bvalue%5D=SENSA`, { referer: '/sistema/produtos', ajax: true });
+            keep(`loja-${c.id}-produtos-lista`, r.html); raw += r.html; lists.push(u); } catch (e) { st.errors.push(`${u}: ${e.message}`); }
+        }
+        const cand = [...new Set(hrefsIn(raw).filter((h) => /^\/sistema\/produtos?\/[^?]*\d/.test(h) && !FISCAL_BLOCK.test(h.split('?')[0])))];
+        st.produtos_links = cand.slice(0, 20); st.produtos_listas = lists;
+        for (const h of cand.slice(0, 3)) {
+          try { const r = await get(h, { referer: '/sistema/produtos' });
+            st.produtos.push(look(`loja-${c.id}${h.replace(/[/?&=]/g, '-').slice(0, 80)}`, r)); } catch (e) { st.errors.push(`${h}: ${e.message}`); }
+        }
+      }
+      // 3) NF-e: acha a nota e baixa o XML (só download)
+      const nl = await get('/sistema/nfe', { referer: '/sistema' });
+      keep(`loja-${c.id}-nfe`, nl.html);
+      let raw = nl.html;
+      for (const u of ajaxUrls(nl.html, nl.url).slice(0, 2)) {
+        const sep = u.includes('?') ? '&' : '?';
+        try { const r = await get(`${u}${sep}draw=1&start=0&length=100`, { referer: '/sistema/nfe', ajax: true }); keep(`loja-${c.id}-nfe-lista`, r.html); raw += r.html; }
+        catch (e) { st.errors.push(`${u}: ${e.message}`); }
+      }
+      const links = [...new Set(hrefsIn(raw))].filter((h) => /xml/i.test(h) && !/excluir|delete|cancel|inutiliz|enviar|transmit|email/i.test(h));
+      const want = nfeChave || nfeNumero;
+      const mine = links.filter((h) => (nfeChave && h.includes(nfeChave)));
+      st.nfe = { links_xml: links.slice(0, 20), lista_tem_a_nota: !!want && new RegExp(`\\b0*${nfeNumero}\\b`).test(text(raw)) };
+      const tries = (mine.length ? mine : links).slice(0, 4);
+      for (const h of tries) {
+        let r; try { r = await get(h, { referer: '/sistema/nfe', binary: true }); } catch (e) { st.errors.push(`${h}: ${e.message}`); continue; }
+        const body = r.buffer.toString('utf8');
+        if (/<nfeProc|<NFe\b/.test(body)) {
+          const parsed = parseNfeXml(body);
+          if (!st.nfe.xml || String(parsed.numero) === String(Number(nfeNumero))) st.nfe.xml = { path: h, ...parsed };
+          if (String(parsed.numero) === String(Number(nfeNumero))) break;
+        }
+      }
+    } catch (e) { st.errors.push(e.message); }
+    stores.push(st);
+  }
+  return { fetched_at: new Date().toISOString(), nfe: nfeNumero, stores, pages, requests: maxRequests - budget };
+}
+
+// Resumo em linguagem simples (sem as páginas).
+function summarizeFiscal(r) {
+  const out = { fetched_at: r.fetched_at, requests: r.requests, lojas: [] };
+  for (const st of r.stores || []) {
+    out.lojas.push({ loja: st.name, erros: st.errors,
+      config: (st.config || []).map((c) => ({ tela: c.path || c.lista, link: c.link, titulo: c.title, campos: c.fiscal || [], itens: c.itens })),
+      produtos: (st.produtos || []).map((p) => ({ tela: p.path, titulo: p.title, campos: p.fiscal })), produtos_links: st.produtos_links || [],
+      nfe: st.nfe });
+  }
+  return out;
+}
+
 // ---------- Caixa do CPlug: leitura diária do relatório "Movimento de Caixa" (só leitura) ----------
 // O relatório vem em PDF (TCPDF). Por operador ("CAIXA Operador 1 (LOJA)"), cada abertura de caixa tem
 // "DATA dd/mm/aaaa HORÁRIO hh:mm:ss' às 'hh:mm:ss" (sem o fim = caixa não fechado) e as linhas
@@ -840,4 +1007,4 @@ async function fetchCash({ date, empresa, usuario, senha, base, fetchImpl, wait 
   return { date, fetched_at: new Date().toISOString(), stores };
 }
 
-module.exports = { parseExtratoMoves, extratoUrl, summarizeSearch, searchCash, keywordHits, ajaxUrls, fetchCash, parseCashPdf, pdfLines, CASH_COLS, exploreCash, cashLinks, forms, fetchDay, parseProducts, parsePayments, dataArrays, parseCompanies, tables, cents, qty, formToken, redactHtml, CplugError };
+module.exports = { exploreFiscal, summarizeFiscal, parseNfeXml, fieldValues, parseExtratoMoves, extratoUrl, summarizeSearch, searchCash, keywordHits, ajaxUrls, fetchCash, parseCashPdf, pdfLines, CASH_COLS, exploreCash, cashLinks, forms, fetchDay, parseProducts, parsePayments, dataArrays, parseCompanies, tables, cents, qty, formToken, redactHtml, CplugError };

@@ -268,3 +268,64 @@ test('procura do reforço: abre telas candidatas, segue a lista da página e ach
   assert.ok(!seen.some((x) => /excluir|delete/.test(x)), 'só abriu o Extrato, sem excluir nada');
   assert.match(summarizeSearch({ found: [], stores: [] }).verdict, /continua calculando/);
 });
+
+test('configuração fiscal: só abre telas (GET), lê campos fiscais, ficha do produto e o XML da nota, sem links de alterar', async (t) => {
+  const seen = [];
+  const sessions = new Map();
+  const xml = `<?xml version="1.0"?><nfeProc versao="4.00"><NFe><infNFe versao="4.00"><ide><mod>55</mod><serie>1</serie><nNF>11</nNF><natOp>Venda</natOp></ide>
+    <emit><xNome>GELARE LOJA MT01 LTDA</xNome><CRT>1</CRT></emit>
+    <det nItem="1"><prod><cProd>544</cProd><xProd>SENSA CHOCOLATE BRANCO</xProd><NCM>21050010</NCM><CFOP>5102</CFOP><vProd>119.80</vProd></prod>
+    <imposto><ICMS><ICMSSN102><orig>0</orig><CSOSN>102</CSOSN></ICMSSN102></ICMS></imposto></det></infNFe></NFe></nfeProc>`;
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      seen.push(`${req.method} ${req.url}`);
+      const sid = (req.headers.cookie || '').match(/laravel_session=(\w+)/)?.[1];
+      const sess = sid && sessions.get(sid);
+      const form = Object.fromEntries(new URLSearchParams(body));
+      const send = (status, html, headers = {}) => { res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', ...headers }); res.end(html); };
+      if (req.url === '/login' && req.method === 'GET') {
+        const id = Math.random().toString(36).slice(2);
+        sessions.set(id, { logged: false });
+        return send(200, `<form method="POST"><input type="hidden" name="_token" value="tok${id}"><input type="password" name="password"></form>`, { 'Set-Cookie': `laravel_session=${id}; path=/` });
+      }
+      if (req.url === '/login') { sess.logged = form.password === 'certa'; return send(302, '', { Location: '/sistema' }); }
+      if (!sess?.logged) return send(302, '', { Location: '/login' });
+      if (req.url === '/sistema') return send(200, '<a href="/sistema/empresa/escolhida/1/back">MT SINOP SETOR COMERCIAL</a>');
+      if (/escolhida\/1\/back/.test(req.url)) return send(302, '', { Location: '/sistema' });
+      if (req.url === '/sistema/configuracoes-fiscais') {
+        return send(200, `<h3>Configurações Fiscais</h3><form method="POST" action="/sistema/configuracoes-fiscais/salvar">
+          <label for="crt">Regime tributário (CRT)</label><select id="crt" name="crt"><option value="1" selected>Simples Nacional</option><option value="3">Normal</option></select>
+          <label for="csosn">CSOSN padrão</label><select id="csosn" name="csosn_padrao"><option value="102" selected>102 - Tributada sem crédito</option><option value="500">500 - ICMS ST</option></select>
+          <label for="cfop_st">CFOP venda com ST</label><input id="cfop_st" name="cfop_st" value="">
+          <input type="checkbox" name="usar_st" value="1"></form>
+          <a href="/sistema/naturezas-de-operacao">Naturezas de operação</a><a href="/sistema/naturezas-de-operacao/excluir/3">Excluir</a>`);
+      }
+      if (req.url === '/sistema/naturezas-de-operacao') return send(200, '<label for="c">CFOP</label><input id="c" name="cfop" value="5102">');
+      if (req.url === '/sistema/produtos') return send(200, '<script>$("#t").DataTable({ ajax: { url: "/sistema/produtos/lista" } });</script>');
+      if (req.url.startsWith('/sistema/produtos/lista')) return send(200, JSON.stringify({ data: [{ nome: 'SENSA CHOCOLATE BRANCO', acoes: '<a href=\\"/sistema/produtos/544/editar\\">e</a><a href=\\"/sistema/produtos/544/excluir\\">x</a>' }] }));
+      if (req.url === '/sistema/produtos/544/editar') return send(200, '<label for="n">NCM</label><input id="n" name="ncm" value="21050010"><label for="ce">CEST</label><input id="ce" name="cest" value=""><label for="s">CSOSN</label><select id="s" name="csosn"><option value="102" selected>102</option><option value="500">500</option></select>');
+      if (req.url === '/sistema/nfe') return send(200, '<table><tr><td>000.000.011</td><td><a href="/sistema/nfe/download-xml/77">XML</a> <a href="/sistema/nfe/cancelar/77">Cancelar</a></td></tr></table>');
+      if (req.url === '/sistema/nfe/download-xml/77') { res.writeHead(200, { 'Content-Type': 'application/xml' }); return res.end(xml); }
+      return send(404, 'não achei');
+    });
+  });
+  await new Promise((r) => server.listen(0, r));
+  t.after(() => server.close());
+  const { exploreFiscal, summarizeFiscal } = require('../src/cplug');
+  const r = await exploreFiscal({ empresa: '1', usuario: 'robo', senha: 'certa', base: `http://127.0.0.1:${server.address().port}`, wait: async () => {} });
+  assert.deepEqual(r.stores[0].errors, []);
+  assert.deepEqual(seen.filter((x) => x.startsWith('POST')), ['POST /login'], 'só o login é POST');
+  assert.ok(!seen.some((x) => /excluir|cancelar|salvar/.test(x)), JSON.stringify(seen));
+  const cfg = r.stores[0].config[0].fiscal;
+  assert.ok(cfg.some((f) => f.name === 'csosn_padrao' && /102 = 102 - Tributada/.test(f.value)), JSON.stringify(cfg));
+  assert.ok(cfg.some((f) => f.name === 'cfop_st' && f.value === ''));
+  assert.ok(r.stores[0].config.some((c) => c.path === '/sistema/naturezas-de-operacao' && c.fiscal.some((f) => f.value === '5102')));
+  assert.ok(r.stores[0].produtos[0].fiscal.some((f) => f.name === 'cest' && f.value === ''));
+  const x = r.stores[0].nfe.xml;
+  assert.equal(x.numero, '11'); assert.equal(x.crt, '1');
+  assert.deepEqual([x.items[0].cfop, x.items[0].csosn, x.items[0].cest, x.items[0].grupo_icms], ['5102', '102', null, 'ICMSSN102']);
+  assert.ok(!JSON.stringify(r).includes('certa'));
+  assert.equal(summarizeFiscal(r).lojas[0].nfe.xml.items.length, 1);
+});

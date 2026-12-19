@@ -246,6 +246,13 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     com o fundo; dispensa sangria manual antes de fechar) ou variável; Configurações do PDV → Geral → "Sangria/Reforço de
     Caixa" precisa estar ligado; opção "Exigir aprovação do fechamento" (gerente aprova em ERP → Ponto de Venda → Gerência);
     o relatório de fechamento detalhado mostra valor de abertura, reforços e sangrias separados. Recomendado ao dono: valor fixo.
+18. NF-e com ICMS-ST (19/12/2026, fase de CONSULTA): o contador avisou que o XML sai "tudo como tributado" (nota 11 de 16/11,
+    GELARE MT01 → SUPREMA FARMA, R$ 1.496,88: 17 itens CFOP 5102 / CSOSN 102, sem ST), mesmo selecionando certo na tela; a
+    partir de jan/2027 (reforma) ele não consegue mais ajustar na apuração e o DAS pode subir (~3 mil → ~7 mil). Sorvete tem
+    ICMS-ST: revenda deveria sair CFOP 5405 + CSOSN 500 + CEST (transferência à Loja 2 com ST = 5409). Leitura SÓ GET:
+    `cplug.exploreFiscal` (Configurações Fiscais + links fiscais, ficha de 3 produtos, lista de NF-e e XML da nota; FISCAL_BLOCK
+    recusa qualquer endereço de alterar/emitir/cancelar) → POST/GET /integracoes/cplug/fiscal (+ /diagnostico). Nada é corrigido
+    no CPlug sem o OK do dono.
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e
     alertas, relatório automático de segunda-feira, cópia de segurança fora do Render, feriados no "dia útil".
