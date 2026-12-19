@@ -261,6 +261,14 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     produtos (42 DELICIA ABACAXI, 21 FAZENDA AMENDOIM). CPlug mostra alerta de 16 NF-e com erro (03/11–18/12). XML não baixado
     (lista de NF-e é por ajax; /sistema/nfe/lista/saidas). Falta ler: regime (CRT) das 2 empresas, Naturezas de Operações,
     grupo de todos os produtos, detalhe do grupo ST (CSOSN 500?).
+    2ª leitura (19/12, `cplug.auditFiscal`, POST /integracoes/cplug/fiscal {modo:'completa'}): Loja 2 (0002-46) está com
+    CRT 3 = REGIME NORMAL no CPlug (Loja 1 = 1 Simples) → NF-e/NFC-e da Loja 2 saem CRT 3, CST 00, grupos LP. 201 produtos:
+    196 na Loja 1 com "(SN) Tributado Integralmente 39231090; 39249000" + 5102; 199 na Loja 2 com "(LP-00) Trib. 17%" + 5102;
+    só 5 (coberturas/granulado, NCM 1905/1806) estão com o grupo ST + 5405 — NENHUM dos 126 sorvetes (2105.00.10, CEST
+    2300100 certo). XML confirmados: NF-e 11 e 12 (Loja 1) 5102/CSOSN 102; NF-e 52–57 (Loja 2) 5102/CST 00; NFC-e das 2 lojas
+    igual. Naturezas de Operações: nenhuma regra cadastrada. NFC-e PENDENTES (não transmitidas) desde 01/11: 23 Loja 1, 12
+    Loja 2. Suprema Farma tem NF-e 11 (Loja 1, 11:35) E NF-e 54 (Loja 2, 12:25), mesmo valor R$ 1.496,88 no mesmo dia (2 notas
+    para 1 venda?). Lista dos produtos: scratchpad produtos-fiscal-cplug.csv (não vai ao repo).
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e
     alertas, relatório automático de segunda-feira, cópia de segurança fora do Render, feriados no "dia útil".
