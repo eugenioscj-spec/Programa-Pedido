@@ -253,6 +253,14 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     `cplug.exploreFiscal` (Configurações Fiscais + links fiscais, ficha de 3 produtos, lista de NF-e e XML da nota; FISCAL_BLOCK
     recusa qualquer endereço de alterar/emitir/cancelar) → POST/GET /integracoes/cplug/fiscal (+ /diagnostico). Nada é corrigido
     no CPlug sem o OK do dono.
+    1ª leitura (19/12): CAUSA na ficha do produto (/sistema/produto/editar/{id}, abas por empresa tax_groups[1] = SETOR
+    COMERCIAL, [2] = BURITIS). NCM 21050010 e CEST 2300100 certos, mas Loja 1: Grupo de ICMS "(SN) Tributado Integralmente
+    39231090; 39249000" (grupo feito p/ NCM de embalagem plástica) + CFOP padrão 5102; Loja 2: "(LP-00) Tributado
+    Integralmente Alíq. 17%" + PIS/COFINS "(LP)" (grupos de LUCRO PRESUMIDO). Já existe o grupo certo "(SN) Substituição
+    Tributaria 22011000, 21050010 CST 060, 08119000"; o CFOP 5405 NÃO aparece na lista do produto (só 5102). Lidos só 2
+    produtos (42 DELICIA ABACAXI, 21 FAZENDA AMENDOIM). CPlug mostra alerta de 16 NF-e com erro (03/11–18/12). XML não baixado
+    (lista de NF-e é por ajax; /sistema/nfe/lista/saidas). Falta ler: regime (CRT) das 2 empresas, Naturezas de Operações,
+    grupo de todos os produtos, detalhe do grupo ST (CSOSN 500?).
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e
     alertas, relatório automático de segunda-feira, cópia de segurança fora do Render, feriados no "dia útil".
