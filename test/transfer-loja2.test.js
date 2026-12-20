@@ -33,7 +33,7 @@ test('transferência de 14/11/2026 para a Loja 2: entra uma vez, depois do inven
 test('custo da NF-e 567336: dá custo ao saldo da câmara sem custo, uma vez, depois do inventário e da transferência', () => {
   const db = openDatabase(':memory:');
   loadOggiCatalog(db, { withImages: false });
-  for (const [k, v] of [['pending_inventory', '2026-11-13'], ['pending_transfer_loja2', '2026-11-14'], ['pending_custo_oggi', 'nf567336'], ['pending_custo_oggi_2', 'nf567411']]) {
+  for (const [k, v] of [['pending_inventory', '2026-11-13'], ['pending_transfer_loja2', '2026-11-14'], ['pending_custo_oggi', 'nf567336'], ['pending_custo_oggi_2', 'nf567411'], ['pending_custo_oggi_3', 'tipo']]) {
     db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v);
   }
   const log = () => {};
@@ -51,7 +51,7 @@ test('custo da NF-e 567336: dá custo ao saldo da câmara sem custo, uma vez, de
   assert.equal(mov[0].quantity, 0, 'não muda as unidades');
   const sensa = db.prepare("SELECT has_cost FROM products WHERE sku = 'OG26-SENSA-CLASSICO'").get();
   assert.equal(sensa.has_cost, 1, 'veio da 2ª nota');
-  assert.ok(r.left.some((n) => /Disney/.test(n)), 'o que não está em nenhuma nota continua sem custo');
+  assert.deepEqual(r.left, [], 'todo o saldo da câmara ficou com custo');
   assert.ok(!r.left.some((n) => /Sele/.test(n)));
   assert.equal(M.applyPendingCost(db, { log }), null, 'não repete');
 });

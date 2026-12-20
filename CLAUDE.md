@@ -8,7 +8,7 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
 - Render (plano pago, com disco `/data`, `DB_PATH=/data/oggi.db`). Publica sozinho a cada push na branch
   **`claude/oggi-sorvetes-b2b-ordering-lbo3ri`** (é nela que se trabalha; não há PR).
 - Node 22, Express 5, better-sqlite3, front-end em JS puro (`public/`). Testes: `npm test` (node:test) — rodar antes de enviar.
-- Migrações versionadas em `src/migrations.js` (cópia de segurança automática antes de migrar). Hoje: versão 25.
+- Migrações versionadas em `src/migrations.js` (cópia de segurança automática antes de migrar). Hoje: versão 26.
 - Datas sempre por `src/time.js`. Kardex imutável (correção = estorno). Dinheiro em centavos.
 - Variáveis no Render (o usuário cadastra; nunca pedir no chat): `CPLUG_EMPRESA/USUARIO/SENHA`,
   `REDE_CLIENT_ID/SECRET`, `REDE_USUARIO/SENHA` (produção), `ITAU_CLIENT_ID/SECRET`, `ITAU_CONTAS`
@@ -133,7 +133,8 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
    `applyPendingCost` (server.js) lança abertura_custo no saldo SEM custo de 53 produtos (CUSTO_CAIXA_NF567336). Saídas antes
    disso (transferência 14/11, pedidos) ficaram sem valor. 2ª nota: NF-e 567411 (13/06/2026, REMESSA EM BONIFICAÇÃO CFOP 6910
    à Loja 2, R$ 43.473,73, mesmos preços da caixa) → migração 25 dá custo a mais 14 (CUSTO_CAIXA_NF567411). Ainda sem custo: Disney
-   Mickey/Ariel/Jessie/Spider-Gwen, Zero Açaí/Chocolate/Coco (esperar nota ou o dono dizer).
+   Mickey/Ariel/Jessie/Spider-Gwen, Zero Açaí/Chocolate/Coco → dono: "usar o custo do tipo" (migração 26, CUSTO_CAIXA_POR_TIPO:
+   Disney = Homem-Aranha R$ 42,75/cx 24; Zero = Zero Limão R$ 74,57/cx 39). Com isso TODO o saldo da câmara tem custo.
 7. Decisões contábeis antigas ainda não confirmadas: transferência às lojas como CMV das lojas; perdas no CMV; brindes como despesa.
 8. Bancos: cadastrar Itaú/Santander/Cofre com saldo inicial; depois conexão automática (Open Finance).
 9. O dono disse ter "outras alterações" a pedir (ex.: preços) — perguntar.

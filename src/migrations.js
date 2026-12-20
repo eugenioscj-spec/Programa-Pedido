@@ -138,9 +138,16 @@ const CUSTO_CAIXA_NF567411 = [
   ['OG26-SELECOES-PASSAS-RUM', 4614], ['OG26-SELECOES-CHOCOLATE', 4614], ['OG26-HK-PINTA-LINGUA', 2933], ['OG26-FESTA-IOGURTE', 3370],
   ['OG26-SENSA-CLASSICO', 5329], ['OG26-REGIONAIS-CAJU', 5617],
 ];
+// Sem nota (decisão do dono em 20/12/2026: "usar o custo do tipo"): mesmo custo da caixa de um produto da mesma linha,
+// mesma caixa e mesmo preço no catálogo. Disney = Homem-Aranha (24 un); Zero = Zero Limão (39 un).
+const CUSTO_CAIXA_POR_TIPO = [
+  ['OG26-DISNEY-LEITE-CACAU', 4275], ['OG26-DISNEY-UVA', 4275], ['OG26-DISNEY-MORANGO-BAUNILHA', 4275],
+  ['OG26-DISNEY-IOGURTE-FRUTAS-VERMELHAS', 4275], ['OG26-ZERO-ACAI', 7457], ['OG26-ZERO-CHOCOLATE', 7457], ['OG26-ZERO-COCO', 7457],
+];
 const PENDING_COSTS = [
   ['pending_custo_oggi', 'nf567336', CUSTO_CAIXA_NF567336, 'NF-e 567336 da Oggi (06/06/2026)'],
-  ['pending_custo_oggi_2', 'nf567411', CUSTO_CAIXA_NF567411, 'NF-e 567411 da Oggi (13/06/2026, bonificação; mesmo preço da caixa)'],
+  ['pending_custo_oggi_2', 'nf567411', CUSTO_CAIXA_NF567411, CUSTO_CAIXA_POR_TIPO, 'NF-e 567411 da Oggi (13/06/2026, bonificação; mesmo preço da caixa)'],
+  ['pending_custo_oggi_3', 'tipo', CUSTO_CAIXA_POR_TIPO, 'tabela da Oggi, pelo produto da mesma linha (sem nota; OK do dono)'],
 ];
 
 // Inventário físico da câmara em 13/11/2026, em CAIXAS fechadas (folhas de contagem conferidas pelo dono).
@@ -1227,6 +1234,13 @@ const MIGRATIONS = [
     name: 'Custo do estoque da câmara pela NF-e 567411 da Oggi (aplicado ao iniciar)',
     up(db) {
       db.prepare("INSERT INTO settings (key, value) VALUES ('pending_custo_oggi_2', 'nf567411') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+    },
+  },
+  {
+    version: 26,
+    name: 'Custo do estoque da câmara: 7 produtos pelo custo da mesma linha (aplicado ao iniciar)',
+    up(db) {
+      db.prepare("INSERT INTO settings (key, value) VALUES ('pending_custo_oggi_3', 'tipo') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
     },
   },
 ];
