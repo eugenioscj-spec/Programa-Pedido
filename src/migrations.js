@@ -130,6 +130,19 @@ const CUSTO_CAIXA_NF567336 = [
   ['OG26-NETFLIX-TOP-HIT', 8776], ['OG26-NETFLIX-DEMOGORGON', 9600], ['OG26-NETFLIX-MUNDO-INVERTIDO', 6933],
 ];
 
+// Mesma tabela pela NF-e 567411 (13/06/2026, remessa em bonificação à Loja 2, mesmos preços da caixa): os produtos do
+// inventário que não estavam na 567336.
+const CUSTO_CAIXA_NF567411 = [
+  ['OG26-FAZENDA-COCO', 4868], ['OG26-FAZENDA-MILHO-VERDE', 4867], ['OG26-FRUTOS-ACAI', 4435], ['OG26-FRUTOS-MORANGO', 4305],
+  ['OG26-FRUTOS-MANGA', 4305], ['OG26-TRADICIONAIS-NAPOLITANO', 4240], ['OG26-SELECOES-CARIOCA', 4614], ['OG26-SELECOES-FLOCOS', 4614],
+  ['OG26-SELECOES-PASSAS-RUM', 4614], ['OG26-SELECOES-CHOCOLATE', 4614], ['OG26-HK-PINTA-LINGUA', 2933], ['OG26-FESTA-IOGURTE', 3370],
+  ['OG26-SENSA-CLASSICO', 5329], ['OG26-REGIONAIS-CAJU', 5617],
+];
+const PENDING_COSTS = [
+  ['pending_custo_oggi', 'nf567336', CUSTO_CAIXA_NF567336, 'NF-e 567336 da Oggi (06/06/2026)'],
+  ['pending_custo_oggi_2', 'nf567411', CUSTO_CAIXA_NF567411, 'NF-e 567411 da Oggi (13/06/2026, bonificação; mesmo preço da caixa)'],
+];
+
 // Inventário físico da câmara em 13/11/2026, em CAIXAS fechadas (folhas de contagem conferidas pelo dono).
 // Produto que não está aqui ficou com zero.
 const INVENTORY_2026_11_13 = [
@@ -1209,6 +1222,13 @@ const MIGRATIONS = [
       db.prepare("INSERT INTO settings (key, value) VALUES ('pending_custo_oggi', 'nf567336') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
     },
   },
+  {
+    version: 25,
+    name: 'Custo do estoque da câmara pela NF-e 567411 da Oggi (aplicado ao iniciar)',
+    up(db) {
+      db.prepare("INSERT INTO settings (key, value) VALUES ('pending_custo_oggi_2', 'nf567411') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+    },
+  },
 ];
 
 const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
@@ -1288,26 +1308,30 @@ function applyPendingTransfer(db, { log = console.log } = {}) {
 // Não mexe em produto que já tem custo nem em produto sem saldo (esse ganha custo na próxima entrada).
 // Espera o inventário e a transferência de 14/11. Roda uma vez.
 function applyPendingCost(db, { log = console.log } = {}) {
-  const pending = db.prepare("SELECT value FROM settings WHERE key = 'pending_custo_oggi'").get();
-  if (!pending || pending.value !== 'nf567336') return null;
   if (db.prepare("SELECT value FROM settings WHERE key IN ('pending_inventory', 'pending_transfer_loja2')").get()) return null;
-  const { createInventory } = require('./inventory');
-  const inv = createInventory(db);
-  const done = []; const skipped = [];
-  db.transaction(() => {
-    for (const [sku, boxCents] of CUSTO_CAIXA_NF567336) {
-      const p = db.prepare('SELECT id, name, stock_units, has_cost FROM products WHERE sku = ?').get(sku);
-      if (!p) { skipped.push(sku); continue; }
-      if (p.has_cost || p.stock_units <= 0) continue;
-      inv.openingCost({ productId: p.id, costCents: boxCents, costPer: 'caixa', user: 'Sistema (OK do dono em 20/12/2026)',
-        note: 'Custo da caixa pela NF-e 567336 da Oggi (06/06/2026): produtos + ICMS-ST + IPI' });
-      done.push(p.name);
-    }
-    db.prepare("DELETE FROM settings WHERE key = 'pending_custo_oggi'").run();
-  })();
-  const left = db.prepare('SELECT name FROM products WHERE has_cost = 0 AND stock_units > 0 ORDER BY name').all().map((r) => r.name);
-  log(`Custo da NF-e 567336 aplicado em ${done.length} produto(s).${left.length ? ` Ainda sem custo: ${left.join(', ')}.` : ''}${skipped.length ? ` Sem cadastro: ${skipped.join(', ')}` : ''}`);
-  return { done, left, skipped };
+  let out = null;
+  for (const [key, value, list, label] of PENDING_COSTS) {
+    const pending = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+    if (!pending || pending.value !== value) continue;
+    const { createInventory } = require('./inventory');
+    const inv = createInventory(db);
+    const done = []; const skipped = [];
+    db.transaction(() => {
+      for (const [sku, boxCents] of list) {
+        const p = db.prepare('SELECT id, name, stock_units, has_cost FROM products WHERE sku = ?').get(sku);
+        if (!p) { skipped.push(sku); continue; }
+        if (p.has_cost || p.stock_units <= 0) continue;
+        inv.openingCost({ productId: p.id, costCents: boxCents, costPer: 'caixa', user: 'Sistema (OK do dono em 20/12/2026)',
+          note: `Custo da caixa pela ${label}: produtos + ICMS-ST + IPI` });
+        done.push(p.name);
+      }
+      db.prepare('DELETE FROM settings WHERE key = ?').run(key);
+    })();
+    const left = db.prepare('SELECT name FROM products WHERE has_cost = 0 AND stock_units > 0 ORDER BY name').all().map((r) => r.name);
+    log(`Custo da ${label} aplicado em ${done.length} produto(s).${left.length ? ` Ainda sem custo: ${left.join(', ')}.` : ''}${skipped.length ? ` Sem cadastro: ${skipped.join(', ')}` : ''}`);
+    out = { done: [...(out ? out.done : []), ...done], left, skipped: [...(out ? out.skipped : []), ...skipped] };
+  }
+  return out;
 }
 
 function runMigrations(db, file, { log = console.log, upTo = LATEST_VERSION } = {}) {
@@ -1345,4 +1369,4 @@ function runMigrations(db, file, { log = console.log, upTo = LATEST_VERSION } = 
   return { from, to: version, backup };
 }
 
-module.exports = { runMigrations, applyPendingInventory, applyPendingTransfer, applyPendingCost, CUSTO_CAIXA_NF567336, INVENTORY_2026_11_13, TRANSFER_LOJA2_2026_11_14, LATEST_VERSION, LOJA2, TEST_BARCODES, ORDER_DELETER_EMAIL, MOVEMENT_TYPES, MIGRATED_REASON, NONSALE_TYPES, FIN_ACCOUNTS };
+module.exports = { runMigrations, applyPendingInventory, applyPendingTransfer, applyPendingCost, CUSTO_CAIXA_NF567336, CUSTO_CAIXA_NF567411, INVENTORY_2026_11_13, TRANSFER_LOJA2_2026_11_14, LATEST_VERSION, LOJA2, TEST_BARCODES, ORDER_DELETER_EMAIL, MOVEMENT_TYPES, MIGRATED_REASON, NONSALE_TYPES, FIN_ACCOUNTS };
