@@ -52,6 +52,10 @@ test('custo da NF-e 567336: dá custo ao saldo da câmara sem custo, uma vez, de
   const sensa = db.prepare("SELECT has_cost FROM products WHERE sku = 'OG26-SENSA-CLASSICO'").get();
   assert.equal(sensa.has_cost, 1, 'veio da 2ª nota');
   assert.deepEqual(r.left, [], 'todo o saldo da câmara ficou com custo');
+  const notes = db.prepare("SELECT p.sku, m.note FROM stock_movements m JOIN products p ON p.id = m.product_id WHERE m.type = 'abertura_custo'").all();
+  assert.match(notes.find((n) => n.sku === 'OG26-SENSA-CLASSICO').note, /NF-e 567411/);
+  assert.match(notes.find((n) => n.sku === 'OG26-ZERO-COCO').note, /mesma linha/);
+  assert.match(notes.find((n) => n.sku === 'OG26-FRUTOS-UVA').note, /NF-e 567336/);
   assert.ok(!r.left.some((n) => /Sele/.test(n)));
   assert.equal(M.applyPendingCost(db, { log }), null, 'não repete');
 });

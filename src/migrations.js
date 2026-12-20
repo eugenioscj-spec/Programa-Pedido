@@ -146,7 +146,7 @@ const CUSTO_CAIXA_POR_TIPO = [
 ];
 const PENDING_COSTS = [
   ['pending_custo_oggi', 'nf567336', CUSTO_CAIXA_NF567336, 'NF-e 567336 da Oggi (06/06/2026)'],
-  ['pending_custo_oggi_2', 'nf567411', CUSTO_CAIXA_NF567411, CUSTO_CAIXA_POR_TIPO, 'NF-e 567411 da Oggi (13/06/2026, bonificação; mesmo preço da caixa)'],
+  ['pending_custo_oggi_2', 'nf567411', CUSTO_CAIXA_NF567411, 'NF-e 567411 da Oggi (13/06/2026, bonificação; mesmo preço da caixa)'],
   ['pending_custo_oggi_3', 'tipo', CUSTO_CAIXA_POR_TIPO, 'tabela da Oggi, pelo produto da mesma linha (sem nota; OK do dono)'],
 ];
 
@@ -1383,4 +1383,4 @@ function runMigrations(db, file, { log = console.log, upTo = LATEST_VERSION } = 
   return { from, to: version, backup };
 }
 
-module.exports = { runMigrations, applyPendingInventory, applyPendingTransfer, applyPendingCost, CUSTO_CAIXA_NF567336, CUSTO_CAIXA_NF567411, INVENTORY_2026_11_13, TRANSFER_LOJA2_2026_11_14, LATEST_VERSION, LOJA2, TEST_BARCODES, ORDER_DELETER_EMAIL, MOVEMENT_TYPES, MIGRATED_REASON, NONSALE_TYPES, FIN_ACCOUNTS };
+module.exports = { runMigrations, applyPendingInventory, applyPendingTransfer, applyPendingCost, CUSTO_CAIXA_NF567336, CUSTO_CAIXA_NF567411, CUSTO_CAIXA_POR_TIPO, INVENTORY_2026_11_13, TRANSFER_LOJA2_2026_11_14, LATEST_VERSION, LOJA2, TEST_BARCODES, ORDER_DELETER_EMAIL, MOVEMENT_TYPES, MIGRATED_REASON, NONSALE_TYPES, FIN_ACCOUNTS };
