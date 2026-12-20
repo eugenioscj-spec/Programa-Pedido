@@ -1107,21 +1107,81 @@ async function fiscalSession({ empresa, usuario, senha, base, fetchImpl }) {
   return s;
 }
 
+// Ids de todos os produtos (lista do cadastro, página a página). Só GET.
+async function listProductIds(s, wait = sleep, gap = 1500) {
+  const found = new Map();
+  for (let page = 1; page <= 12; page += 1) {
+    await wait(gap);
+    const r = await s.request(`/sistema/produtos?order_col=code&order=asc&index_service=0&page=${page}`, { referer: '/sistema/produtos' });
+    const before = found.size;
+    for (const m of r.html.matchAll(/\/sistema\/produto\/editar\/(\d+)/g)) found.set(m[1], true);
+    if (found.size === before) break;
+  }
+  return [...found.keys()];
+}
+
+// ---------- Custo e preço dos produtos (para o CMV). Só LÊ a ficha de cada produto. ----------
+const PRICE_FIELD = /cust|cost|pre[cç]o|price|valor|value|venda|sale|margem|margin|markup|lucro/i;
+// "1.234,56" | "1234.56" | "12,5" → centavos
+function moneyCents(v) {
+  let t = String(v ?? '').replace(/[R$\s]/g, '');
+  if (!t || !/\d/.test(t)) return null;
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
+  const n = Number(t);
+  return Number.isFinite(n) ? Math.round(n * 100) : null;
+}
+function productPrices(html) {
+  const form = formPairs(html);
+  const info = productFiscal(html);
+  const campos = {};
+  let codigo = null;
+  for (const [k, v] of form ? form.pairs : []) {
+    if (/^(code|codigo|cod|code_product)$/i.test(k) && v) codigo = String(v).trim();
+    if (/^tax_groups/i.test(k) || !PRICE_FIELD.test(k)) continue;
+    campos[k] = v;
+  }
+  return { nome: info.nome, codigo, campos };
+}
+async function readProductCosts({ ids = null, wait = sleep, gap = 1500, ...cred } = {}) {
+  const s = await fiscalSession(cred);
+  const lista = ids || await listProductIds(s, wait, gap);
+  const produtos = []; const erros = [];
+  for (const id of lista) {
+    try {
+      await wait(gap);
+      const r = await s.request(`/sistema/produto/editar/${id}`, { referer: '/sistema/produtos' });
+      produtos.push({ id: String(id), ...productPrices(r.html) });
+    } catch (e) { erros.push(`produto ${id}: ${e.message}`); }
+  }
+  return { fetched_at: new Date().toISOString(), produtos, erros };
+}
+// Escolhe o campo de CUSTO e o de PREÇO DE VENDA (o nome mais comum com valor > 0) e monta a tabela.
+function summarizeCosts(r) {
+  const count = (re, not) => {
+    const c = new Map();
+    for (const p of r.produtos || []) for (const [k, v] of Object.entries(p.campos || {})) {
+      if (!re.test(k) || (not && not.test(k)) || !(moneyCents(v) > 0)) continue;
+      c.set(k, (c.get(k) || 0) + 1);
+    }
+    return [...c.entries()].sort((a, b) => b[1] - a[1]);
+  };
+  const custos = count(/cust|cost/i);
+  const vendas = count(/venda|sale|pre[cç]o|price|valor|value/i, /cust|cost|promo|atacado|wholesale|min|max/i);
+  const custoKey = custos[0]?.[0] || null; const vendaKey = vendas[0]?.[0] || null;
+  const produtos = (r.produtos || []).map((p) => {
+    const custo = custoKey ? moneyCents(p.campos[custoKey]) : null;
+    const venda = vendaKey ? moneyCents(p.campos[vendaKey]) : null;
+    return { id: p.id, codigo: p.codigo, nome: p.nome, custo_cents: custo > 0 ? custo : null, venda_cents: venda > 0 ? venda : null,
+      cmv_pct: custo > 0 && venda > 0 ? Math.round((custo / venda) * 1000) / 10 : null };
+  });
+  return { fetched_at: r.fetched_at, campo_custo: custoKey, campo_venda: vendaKey, campos_custo: custos, campos_venda: vendas,
+    com_custo: produtos.filter((p) => p.custo_cents).length, sem_custo: produtos.filter((p) => !p.custo_cents).length, produtos, erros: r.erros || [] };
+}
+
 // SIMULAR: lê as fichas (todos os produtos com o NCM, ou os ids dados) e mostra de → para. Não envia nada.
 async function planProductFiscal({ alvo, ids = null, ncm = '21050010', wait = sleep, gap = 1500, ...cred } = {}) {
   const s = await fiscalSession(cred);
-  let lista = ids;
-  if (!lista) {
-    const found = new Map();
-    for (let page = 1; page <= 12; page += 1) {
-      await wait(gap);
-      const r = await s.request(`/sistema/produtos?order_col=code&order=asc&index_service=0&page=${page}`, { referer: '/sistema/produtos' });
-      const before = found.size;
-      for (const m of r.html.matchAll(/\/sistema\/produto\/editar\/(\d+)/g)) found.set(m[1], true);
-      if (found.size === before) break;
-    }
-    lista = [...found.keys()];
-  }
+  const lista = ids || await listProductIds(s, wait, gap);
   const produtos = []; const erros = [];
   for (const id of lista) {
     try {
@@ -1322,4 +1382,4 @@ async function fetchCash({ date, empresa, usuario, senha, base, fetchImpl, wait 
   return { date, fetched_at: new Date().toISOString(), stores };
 }
 
-module.exports = { planProductFiscal, applyProductFiscal, formPairs, fiscalChange, diffPairs, applyPairs, auditFiscal, parseNfeRows, productFiscal, exploreFiscal, summarizeFiscal, parseNfeXml, fieldValues, parseExtratoMoves, extratoUrl, summarizeSearch, searchCash, keywordHits, ajaxUrls, fetchCash, parseCashPdf, pdfLines, CASH_COLS, exploreCash, cashLinks, forms, fetchDay, parseProducts, parsePayments, dataArrays, parseCompanies, tables, cents, qty, formToken, redactHtml, CplugError };
+module.exports = { readProductCosts, summarizeCosts, productPrices, moneyCents, listProductIds, planProductFiscal, applyProductFiscal, formPairs, fiscalChange, diffPairs, applyPairs, auditFiscal, parseNfeRows, productFiscal, exploreFiscal, summarizeFiscal, parseNfeXml, fieldValues, parseExtratoMoves, extratoUrl, summarizeSearch, searchCash, keywordHits, ajaxUrls, fetchCash, parseCashPdf, pdfLines, CASH_COLS, exploreCash, cashLinks, forms, fetchDay, parseProducts, parsePayments, dataArrays, parseCompanies, tables, cents, qty, formToken, redactHtml, CplugError };

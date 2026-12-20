@@ -397,3 +397,45 @@ test('correção fiscal: simula sem enviar nada, aplica só os campos fiscais, c
   assert.deepEqual(undo.diferencas_inesperadas, []);
   assert.deepEqual([prod.icms, prod.pis, prod.cfop], ['6', '5', '5102']);
 });
+
+test('custo dos produtos: lê as fichas só com GET, acha o campo de custo e de venda e calcula o CMV', async (t) => {
+  const seen = [];
+  const sessions = new Map();
+  const ficha = (id, name, code, cost, price) => `<form method="POST" action="/sistema/produto/salvar/${id}" id="product-form"><input type="hidden" name="_token" value="t">
+    <input name="name" value="${name}"><input name="code" value="${code}"><input name="cost_price" value="${cost}"><input name="value" value="${price}">
+    <input name="value_promotional" value="1,00"><select name="tax_groups[1][cfop]"><option value="5102" selected>5102</option></select></form>`;
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      seen.push(`${req.method} ${req.url}`);
+      const sid = (req.headers.cookie || '').match(/laravel_session=(\w+)/)?.[1];
+      const sess = sid && sessions.get(sid);
+      const send = (status, html, headers = {}) => { res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', ...headers }); res.end(html); };
+      if (req.url === '/login' && req.method === 'GET') {
+        const id = Math.random().toString(36).slice(2); sessions.set(id, { logged: false });
+        return send(200, `<form method="POST"><input type="hidden" name="_token" value="tok${id}"><input type="password" name="password"></form>`, { 'Set-Cookie': `laravel_session=${id}; path=/` });
+      }
+      if (req.url === '/login') { sess.logged = new URLSearchParams(body).get('password') === 'certa'; return send(302, '', { Location: '/sistema' }); }
+      if (!sess?.logged) return send(302, '', { Location: '/login' });
+      if (req.url === '/sistema') return send(200, '<a href="/sistema/empresa/escolhida/1/back">MT SINOP SETOR COMERCIAL</a>');
+      if (/escolhida\/1\/back/.test(req.url)) return send(302, '', { Location: '/sistema' });
+      if (req.url.startsWith('/sistema/produtos?')) return send(200, /page=1\b/.test(req.url) ? '<a href="/sistema/produto/editar/1">a</a><a href="/sistema/produto/editar/2">b</a>' : '');
+      if (req.url === '/sistema/produto/editar/1') return send(200, ficha(1, 'SENSA CLASSICO', '21', '2,40', '5,99'));
+      if (req.url === '/sistema/produto/editar/2') return send(200, ficha(2, 'COPO 300ML', '90', '', '12,00'));
+      return send(404, 'não achei');
+    });
+  });
+  await new Promise((r) => server.listen(0, r));
+  t.after(() => server.close());
+  const { readProductCosts, summarizeCosts, moneyCents } = require('../src/cplug');
+  assert.deepEqual([moneyCents('1.234,56'), moneyCents('12.5'), moneyCents(''), moneyCents('R$ 2,40')], [123456, 1250, null, 240]);
+  const r = await readProductCosts({ empresa: '1', usuario: 'robo', senha: 'certa', base: `http://127.0.0.1:${server.address().port}`, wait: async () => {} });
+  assert.ok(seen.every((x) => x.startsWith('GET ') || x === 'POST /login'), seen.join(', '));
+  assert.equal(r.produtos.length, 2);
+  const s = summarizeCosts(r);
+  assert.equal(s.campo_custo, 'cost_price');
+  assert.equal(s.campo_venda, 'value');
+  assert.deepEqual(s.produtos.map((p) => [p.codigo, p.custo_cents, p.venda_cents, p.cmv_pct]), [['21', 240, 599, 40.1], ['90', null, 1200, null]]);
+  assert.equal(s.com_custo, 1);
+});

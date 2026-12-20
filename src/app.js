@@ -136,7 +136,7 @@ function createApp(db, { testMode = false, whatsappLib = null } = {}) {
   // Acesso do Claude (assistente), autorizado pelo dono em 17/12/2026: chave CLAUDE_API_KEY no Render (mín. 32 caracteres),
   // enviada no cabeçalho X-API-Key. LÊ tudo (GET) e só roda as ações combinadas (CLAUDE_ACOES): robôs de consulta do CPlug
   // e o relatório de caixa no WhatsApp para o dono/contatos (nunca para o grupo). Fica no Registro de alterações como "Claude".
-  const CLAUDE_ACOES = new Set(['/integracoes/cplug/caixa', '/integracoes/cplug/caixa/procurar', '/integracoes/cplug/testar', '/integracoes/cplug/fiscal', '/integracoes/cplug/fiscal/produtos/simular',
+  const CLAUDE_ACOES = new Set(['/integracoes/cplug/caixa', '/integracoes/cplug/caixa/procurar', '/integracoes/cplug/testar', '/integracoes/cplug/fiscal', '/integracoes/cplug/fiscal/produtos/simular', '/integracoes/cplug/custos',
     '/lojas/caixas/buscar', '/integracoes/whatsapp/caixa/enviar']);
   function claudeKeyOk(req) {
     const want = process.env.CLAUDE_API_KEY || '';
@@ -1102,6 +1102,55 @@ function createApp(db, { testMode = false, whatsappLib = null } = {}) {
     pis: '(SN) Substituição Tributaria 22011000, CST 060, 08119000', cfop: '5405', confirmado_pelo_contador: false };
   const fiscalAlvo = () => { try { return { ...FISCAL_ALVO_PADRAO, ...JSON.parse(getSettings(db).cplug_fiscal_alvo || '{}') }; } catch { return { ...FISCAL_ALVO_PADRAO }; } };
   const setSetting = (k, v) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v);
+  // Custo e preço dos produtos no CPlug (só leitura da ficha) + CMV estimado pelas vendas reais de cada loja.
+  // Não grava nada no financeiro: é a base para o orçamento (o dono decide o % do CMV).
+  let costsRun = null;
+  const costsSaved = () => { try { return JSON.parse(getSettings(db).cplug_custos || 'null'); } catch { return null; } };
+  function costsReport(days) {
+    const r = costsSaved();
+    if (!r) return null;
+    const sum = cplug.summarizeCosts(r);
+    const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+    const byCode = new Map(); const byName = new Map();
+    for (const p of sum.produtos) {
+      if (!p.custo_cents) continue;
+      if (p.codigo) byCode.set(String(p.codigo).trim(), p);
+      byName.set(norm(p.nome), p);
+    }
+    const until = T.localDate(); const from = T.addDays(until, -(days - 1));
+    const rows = db.prepare(`SELECT s.id AS store_id, COALESCE(l.name, s.name) AS loja, d.code, d.name, SUM(d.quantity) AS qty, SUM(d.value_cents) AS value_cents
+      FROM cplug_daily_products d JOIN int_stores s ON s.id = d.store_id LEFT JOIN locations l ON l.id = s.location_id
+      WHERE d.date BETWEEN ? AND ? GROUP BY s.id, d.code, d.name`).all(from, until);
+    const lojas = new Map(); const faltam = new Map();
+    for (const x of rows) {
+      const L = lojas.get(x.store_id) || { loja: x.loja, vendas_cents: 0, vendas_com_custo_cents: 0, custo_cents: 0 };
+      L.vendas_cents += x.value_cents;
+      const p = (x.code && byCode.get(String(x.code).trim())) || byName.get(norm(x.name));
+      if (p && x.qty > 0) { L.vendas_com_custo_cents += x.value_cents; L.custo_cents += Math.round(p.custo_cents * x.qty); } else if (x.value_cents > 0) {
+        const f = faltam.get(x.name) || { nome: x.name, vendas_cents: 0 }; f.vendas_cents += x.value_cents; faltam.set(x.name, f);
+      }
+      lojas.set(x.store_id, L);
+    }
+    const lojasOut = [...lojas.values()].map((L) => ({ ...L,
+      cobertura_pct: L.vendas_cents ? Math.round((L.vendas_com_custo_cents / L.vendas_cents) * 1000) / 10 : 0,
+      cmv_pct: L.vendas_com_custo_cents ? Math.round((L.custo_cents / L.vendas_com_custo_cents) * 1000) / 10 : null }));
+    return { ...sum, periodo: { from, until, days }, lojas: lojasOut,
+      vendidos_sem_custo: [...faltam.values()].sort((a, b) => b.vendas_cents - a.vendas_cents).slice(0, 30) };
+  }
+  admin.get('/integracoes/cplug/custos', (req, res) => {
+    const days = Math.min(Math.max(Number(req.query.dias) || 30, 7), 365);
+    res.json({ running: !!costsRun, started_at: costsRun?.started_at || null, report: costsReport(days) });
+  });
+  admin.post('/integracoes/cplug/custos', (req, res) => {
+    if (!costsRun) {
+      costsRun = { started_at: new Date().toISOString() };
+      cplug.readProductCosts({ ...cplugEnv() })
+        .then((r) => setSetting('cplug_custos', JSON.stringify(r)))
+        .catch((e) => setSetting('cplug_custos', JSON.stringify({ fetched_at: new Date().toISOString(), error: e.message, produtos: [], erros: [e.message] })))
+        .finally(() => { costsRun = null; });
+    }
+    res.json({ running: true, started_at: costsRun.started_at });
+  });
   const fiscalBackups = () => { try { return JSON.parse(getSettings(db).cplug_fiscal_backups || '[]'); } catch { return []; } };
   let fiscalPlan = null; let fiscalPlanRun = null;
   admin.get('/integracoes/cplug/fiscal/produtos', (req, res) => res.json({ alvo: fiscalAlvo(), running: !!fiscalPlanRun, plan: fiscalPlan,

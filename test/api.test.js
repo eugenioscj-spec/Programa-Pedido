@@ -278,3 +278,26 @@ test('acesso do Claude por chave: lê, roda só as ações combinadas e nunca gr
   process.env.CLAUDE_API_KEY = 'curta';
   assert.equal(await call('GET', '/api/admin/produtos', 'curta'), 401, 'chave curta não vale');
 });
+
+test('CMV por loja: custo do CPlug × quantidade vendida, só nos produtos com custo', async (t) => {
+  const db = openDatabase(':memory:');
+  const KEY = 'c'.repeat(40);
+  const old = process.env.CLAUDE_API_KEY;
+  process.env.CLAUDE_API_KEY = KEY;
+  t.after(() => { if (old === undefined) delete process.env.CLAUDE_API_KEY; else process.env.CLAUDE_API_KEY = old; });
+  const loc = db.prepare("SELECT id FROM locations WHERE name LIKE 'Loja 2%'").get() || db.prepare('SELECT id FROM locations LIMIT 1').get();
+  const st = Number(db.prepare("INSERT INTO int_stores (source, external_id, name, location_id) VALUES ('cplug', '99', 'BURITIS', ?)").run(loc.id).lastInsertRowid);
+  const T = require('../src/time');
+  const ins = db.prepare('INSERT INTO cplug_daily_products (store_id, date, code, name, quantity, value_cents) VALUES (?, ?, ?, ?, ?, ?)');
+  ins.run(st, T.addDays(T.localDate(), -2), '21', 'SENSA CLASSICO', 10, 5990);
+  ins.run(st, T.addDays(T.localDate(), -1), '', 'Copo 300ml', 2, 2400);
+  db.prepare("INSERT INTO settings (key, value) VALUES ('cplug_custos', ?)").run(JSON.stringify({ fetched_at: new Date().toISOString(), erros: [], produtos: [
+    { id: '1', codigo: '21', nome: 'SENSA CLASSICO', campos: { cost_price: '2,40', value: '5,99' } },
+    { id: '2', codigo: '90', nome: 'COPO 300ML', campos: { cost_price: '', value: '12,00' } }] }));
+  const server = createApp(db).listen(0);
+  t.after(() => server.close());
+  const r = await (await fetch(`http://127.0.0.1:${server.address().port}/api/admin/integracoes/cplug/custos`, { headers: { 'X-API-Key': KEY } })).json();
+  const l = r.report.lojas[0];
+  assert.deepEqual([l.vendas_cents, l.vendas_com_custo_cents, l.custo_cents, l.cmv_pct], [8390, 5990, 2400, 40.1]);
+  assert.equal(r.report.vendidos_sem_custo[0].nome, 'Copo 300ml');
+});

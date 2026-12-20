@@ -1761,6 +1761,7 @@ async function renderIntegrations() {
       <div id="int-search">${INT.search ? cashSearchResult(INT.search) : ''}</div>
     </div>
     <div id="int-result">${r ? integrationResult(r) : ''}</div>
+    <div class="card" id="custos-card"><div class="empty">Carregando…</div></div>
     <div class="card" id="fiscal-card"><div class="empty">Carregando…</div></div>
     <div class="card" id="rede-card"><div class="empty">Carregando…</div></div>
     <div class="card" id="itau-card"><div class="empty">Carregando…</div></div>
@@ -1770,6 +1771,7 @@ async function renderIntegrations() {
   renderWhatsappCard();
   renderRedeCard();
   renderFiscalCard().catch(() => {});
+  renderCostsCard().catch(() => {});
   renderItauCard();
   renderSantanderCard();
   renderGetnetCard();
@@ -4056,6 +4058,42 @@ function openMyPassword() {
 }
 
 boot();
+
+// Custo dos produtos no CPlug (só leitura) e CMV estimado pelas vendas de cada loja.
+async function renderCostsCard(dias = 30) {
+  const box = $('#custos-card');
+  if (!box) return;
+  const st = await api(`/api/admin/integracoes/cplug/custos?dias=${dias}`);
+  const r = st.report;
+  const pct = (v) => (v === null || v === undefined ? '—' : `${String(v).replace('.', ',')}%`);
+  box.innerHTML = `
+    <h2 style="margin-top:0">Custo dos produtos e CMV (CPlug)</h2>
+    <p class="small muted">Lê, <strong>só para consulta</strong>, o preço de custo e o preço de venda na ficha de cada produto do CPlug e calcula o
+      <strong>CMV</strong> (quanto da venda vai para a mercadoria) com as vendas reais de cada loja. Não lança nada no financeiro.</p>
+    <div class="row">
+      <div class="field"><label>Período das vendas</label><select id="cc-dias">${[30, 60, 90].map((d) => `<option value="${d}" ${d === dias ? 'selected' : ''}>últimos ${d} dias</option>`).join('')}</select></div>
+      <div class="field"><label>&nbsp;</label><button class="btn-secondary" id="cc-run" ${st.running ? 'disabled' : ''}>${st.running ? 'Lendo os produtos… (uns 5 minutos)' : 'Ler o custo dos produtos no CPlug'}</button></div>
+    </div>
+    ${!r ? '<p class="small muted">Ainda não foi lido.</p>' : r.error ? `<div class="alert alert-warn small">${esc(r.error)}</div>` : `
+      <p class="small">Leitura de ${fmtDate(String(r.fetched_at).replace('T', ' ').slice(0, 19), true)}: ${r.produtos.length} produtos;
+        <strong>${r.com_custo}</strong> com custo, ${r.sem_custo} sem custo.
+        Campo de custo: <code>${esc(r.campo_custo || 'não achado')}</code> · campo de venda: <code>${esc(r.campo_venda || 'não achado')}</code>.</p>
+      ${r.lojas.length ? `<table class="small"><thead><tr><th>Loja</th><th>Vendas</th><th>Vendas com custo</th><th>Custo da mercadoria</th><th>CMV</th></tr></thead><tbody>
+        ${r.lojas.map((l) => `<tr><td>${esc(l.loja)}</td><td>${money(l.vendas_cents)}</td><td>${money(l.vendas_com_custo_cents)} (${pct(l.cobertura_pct)})</td><td>${money(l.custo_cents)}</td><td><strong>${pct(l.cmv_pct)}</strong></td></tr>`).join('')}
+      </tbody></table><p class="small muted">Vendas de ${fmtDate(r.periodo.from)} a ${fmtDate(r.periodo.until)}. O CMV considera só os produtos que têm custo no CPlug.</p>` : '<p class="small muted">Sem vendas do CPlug no período.</p>'}
+      ${r.vendidos_sem_custo.length ? `<details class="small"><summary>Mais vendidos sem custo no CPlug (${r.vendidos_sem_custo.length})</summary><table class="small"><tbody>
+        ${r.vendidos_sem_custo.map((x) => `<tr><td>${esc(x.nome)}</td><td>${money(x.vendas_cents)}</td></tr>`).join('')}</tbody></table></details>` : ''}
+      <details class="small"><summary>Produto a produto (${r.produtos.length})</summary><table class="small"><thead><tr><th>Código</th><th>Produto</th><th>Custo</th><th>Venda</th><th>CMV</th></tr></thead><tbody>
+        ${r.produtos.map((p) => `<tr><td>${esc(p.codigo || '')}</td><td>${esc(p.nome)}</td><td>${p.custo_cents ? money(p.custo_cents) : '—'}</td><td>${p.venda_cents ? money(p.venda_cents) : '—'}</td><td>${pct(p.cmv_pct)}</td></tr>`).join('')}
+      </tbody></table></details>
+      ${r.erros.length ? `<p class="small text-danger">Erros: ${esc(r.erros.slice(0, 5).join('; '))}</p>` : ''}`}`;
+  $('#cc-dias').addEventListener('change', () => renderCostsCard(Number($('#cc-dias').value)));
+  $('#cc-run').addEventListener('click', () => guard(async () => {
+    await api('/api/admin/integracoes/cplug/custos', { method: 'POST', body: {} });
+    const poll = async () => { const x = await api('/api/admin/integracoes/cplug/custos'); if (x.running) setTimeout(() => poll().catch(() => {}), 8000); else renderCostsCard(dias); };
+    renderCostsCard(dias); setTimeout(() => poll().catch(() => {}), 8000);
+  }));
+}
 
 // Correção fiscal dos produtos no CPlug (ICMS-ST): simular (só lê) e aplicar UM produto por vez, com confirmação.
 let FISCAL_RES = null;

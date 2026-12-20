@@ -277,6 +277,14 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     alvo, settings cplug_fiscal_alvo; histórico + corpo anterior em settings cplug_fiscal_backups). Alvo padrão: aba 1 (Loja 1),
     ICMS "(SN) Substituição Tributaria 22011000, 21050010 CST 060, 08119000", PIS "(SN) Substituição Tributaria 22011000, CST 060,
     08119000", CFOP 5405 (o CPlug só lista o 5405 depois de trocar o grupo; vai pelo código). Loja 2 só depois do CRT.
+19. Orçamento 2027 (20/12/2026, pedido do dono: despesas de 2027 + fluxo de caixa + ponto de equilíbrio). Proposta: tela
+    "Orçamento 2027" (fixas = recorrentes; variáveis em % da venda por loja: CMV, Simples, cartão, royalties, propaganda, apps;
+    meta de vendas por loja e mês; DRE e fluxo mês a mês; PE = fixas ÷ (1 − % variáveis), por mês e por dia). Dono quis
+    organizar CONTA POR CONTA antes (grupo a grupo). Lista até agora (mensais): Loja 1 aluguel R$ 3.500 dia 1; internet
+    R$ 153,90 dia 18 (as duas lojas); CPlug (7.2) R$ 766,66 dia 20 (as duas lojas) — confirmar se é 1 cobrança por loja.
+    CMV: leitura do custo na ficha do produto do CPlug (`cplug.readProductCosts/summarizeCosts`, só GET; escolhe o campo de
+    custo/venda mais comum) + CMV por loja = Σ qtd vendida × custo ÷ vendas desses produtos (GET/POST /integracoes/cplug/custos;
+    Integrações → "Custo dos produtos e CMV"; o Claude pode rodar). Aguardando a 1ª leitura real.
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e
     alertas, relatório automático de segunda-feira, cópia de segurança fora do Render, feriados no "dia útil".
