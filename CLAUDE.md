@@ -291,6 +291,10 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     CMV: leitura do custo na ficha do produto do CPlug (`cplug.readProductCosts/summarizeCosts`, só GET; escolhe o campo de
     custo/venda mais comum) + CMV por loja = Σ qtd vendida × custo ÷ vendas desses produtos (GET/POST /integracoes/cplug/custos;
     Integrações → "Custo dos produtos e CMV"; o Claude pode rodar). Aguardando a 1ª leitura real.
+    20/12: royalty da franquia = +25% sobre o custo nos produtos NÃO licenciados; licenciados (Disney, Hello Kitty, Netflix)
+    também pagam, taxa a definir (por ora = CMV médio dos não licenciados, 59,7%). Planilha "CMV dos produtos Oggi.xlsx" (fora do
+    repo). DECISÃO DO DONO: CMV de 60% no planejamento até ter todos os valores. O custo do estoque no sistema segue SEM royalty
+    (incluir só com OK).
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e
     alertas, relatório automático de segunda-feira, cópia de segurança fora do Render, feriados no "dia útil".
