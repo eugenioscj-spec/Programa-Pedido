@@ -287,7 +287,7 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     "Orçamento 2027" (fixas = recorrentes; variáveis em % da venda por loja: CMV, Simples, cartão, royalties, propaganda, apps;
     meta de vendas por loja e mês; DRE e fluxo mês a mês; PE = fixas ÷ (1 − % variáveis), por mês e por dia). Dono quis
     organizar CONTA POR CONTA antes (grupo a grupo). Lista até agora (mensais): Loja 1 aluguel R$ 3.500 dia 1; internet
-    R$ 153,90 dia 18 (as duas lojas); CPlug (7.2) R$ 766,66 dia 20 (as duas lojas) — confirmar se é 1 cobrança por loja.
+    R$ 153,90 dia 18 e CPlug (7.2) R$ 766,66 dia 20, UMA COBRANÇA POR LOJA (cada loja paga o seu; confirmado 20/12).
     CMV: leitura do custo na ficha do produto do CPlug (`cplug.readProductCosts/summarizeCosts`, só GET; escolhe o campo de
     custo/venda mais comum) + CMV por loja = Σ qtd vendida × custo ÷ vendas desses produtos (GET/POST /integracoes/cplug/custos;
     Integrações → "Custo dos produtos e CMV"; o Claude pode rodar). Aguardando a 1ª leitura real.
