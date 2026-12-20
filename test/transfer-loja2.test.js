@@ -29,3 +29,26 @@ test('transferência de 14/11/2026 para a Loja 2: entra uma vez, depois do inven
   assert.equal(mickey.stock_units, (9 - 3) * mickey.units_per_box);
   assert.equal(M.applyPendingTransfer(db, { log }), null, 'não repete');
 });
+
+test('custo da NF-e 567336: dá custo ao saldo da câmara sem custo, uma vez, depois do inventário e da transferência', () => {
+  const db = openDatabase(':memory:');
+  loadOggiCatalog(db, { withImages: false });
+  for (const [k, v] of [['pending_inventory', '2026-11-13'], ['pending_transfer_loja2', '2026-11-14'], ['pending_custo_oggi', 'nf567336']]) {
+    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v);
+  }
+  const log = () => {};
+  assert.equal(M.applyPendingCost(db, { log }), null, 'espera o inventário');
+  M.applyPendingInventory(db, { log });
+  assert.equal(M.applyPendingCost(db, { log }), null, 'espera a transferência');
+  M.applyPendingTransfer(db, { log });
+  const r = M.applyPendingCost(db, { log });
+  assert.deepEqual(r.skipped, []);
+  const delicia = db.prepare("SELECT stock_units, stock_value_cents, units_per_box, has_cost FROM products WHERE sku = 'OG26-DELICIA-ABACAXI-VINHO'").get();
+  assert.equal(delicia.has_cost, 1);
+  assert.equal(delicia.stock_value_cents, Math.round((delicia.stock_units * 4930) / delicia.units_per_box));
+  const mov = db.prepare("SELECT m.* FROM stock_movements m JOIN products p ON p.id = m.product_id WHERE p.sku = 'OG26-DELICIA-ABACAXI-VINHO' AND m.type = 'abertura_custo'").all();
+  assert.equal(mov.length, 1);
+  assert.equal(mov[0].quantity, 0, 'não muda as unidades');
+  assert.ok(r.left.includes('Picolé Sensa Clássico'), 'o que não está na nota continua sem custo');
+  assert.equal(M.applyPendingCost(db, { log }), null, 'não repete');
+});

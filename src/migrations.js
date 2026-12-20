@@ -105,6 +105,31 @@ const DISNEY_NAMES = [
   ['disney-iogurte-frutas-vermelhas', 'Picolé Disney Iogurte de Frutas Vermelhas', 'Picolé Disney Spider-Gwen Iogurte de Frutas Vermelhas'],
 ];
 
+// Custo da CAIXA pela NF-e 567336 da Oggi (06/06/2026; o dono confirmou em 20/12/2026 que é o preço atual):
+// preço da caixa na nota + ICMS-ST + IPI (empresa do Simples não aproveita crédito; nota sem frete), em centavos.
+const CUSTO_CAIXA_NF567336 = [
+  ['OG26-DELICIA-ABACAXI-VINHO', 4930], ['OG26-DELICIA-CHOCOLATE', 4930], ['OG26-DELICIA-QUEIJO-GOIABADA', 4930],
+  ['OG26-DELICIA-TORTA-LIMAO', 4930], ['OG26-DELICIA-BEIJINHO', 4930], ['OG26-DELICIA-IOGURTE-FRUTAS-VERMELHAS', 4930],
+  ['OG26-DELICIA-MOUSSE-MARACUJA', 4930],
+  ['OG26-FAZENDA-AMENDOIM', 4868], ['OG26-FAZENDA-COCO-QUEIMADO', 4868], ['OG26-FAZENDA-DOCE-DE-LEITE', 4867],
+  ['OG26-FRUTOS-LIMAO', 4305], ['OG26-FRUTOS-UVA', 4305], ['OG26-FRUTOS-ABACAXI', 4305], ['OG26-FRUTOS-GOIABA', 4306],
+  ['OG26-CLASSICOS-BRIGADEIRO', 6494], ['OG26-CLASSICOS-BOMBOM', 6494],
+  ['OG26-SUNDAE-CHOCOLATE', 4494], ['OG26-SUNDAE-MORANGO', 4493],
+  ['OG26-ZERO-AMENDOIM', 7457], ['OG26-ZERO-MILHO', 7458], ['OG26-ZERO-LIMAO', 7457], ['OG26-ZERO-POTE-NAPOLITANO', 3834],
+  ['OG26-DUETTO-CHOCOLATE-TRUFA', 5053], ['OG26-DUETTO-MOUSSE-MARACUJA', 5053], ['OG26-DUETTO-FRUTAS-VERMELHAS', 5053],
+  ['OG26-DUETTO-LEITINHO-TRUFADO', 5053],
+  ['OG26-HK-TUTTI-FRUTTI', 2933], ['OG26-FESTA-MELANCIA', 2839], ['OG26-FESTA-FRUTAS-VERMELHAS', 2840], ['OG26-FESTA-GROSELHA', 2840],
+  ['OG26-FESTA-LEITE-CONDENSADO', 3370], ['OG26-FESTA-ACHOCOLATADO', 3370],
+  ['OG26-FESTA-POTE-TRIO-TROPICAL', 3415], ['OG26-FESTA-POTE-TRIO-YOGO', 3415],
+  ['OG26-SENSA-CHOCO-AMENDOIM', 5329], ['OG26-SENSA-BRIGADEIRO', 5328], ['OG26-SENSA-CHOCOLATE-BRANCO', 5329],
+  ['OG26-SENSA-FRUTAS-VERMELHAS', 5328], ['OG26-SENSA-MEIO-AMARGO', 5329], ['OG26-SENSA-CHOCO-MENTA', 5328],
+  ['OG26-SENSA-BOMBOM-CLASSICO', 5492], ['OG26-SENSA-BOMBOM-ACAI', 5492],
+  ['OG26-GIRATTO-AVELA-TRUFADO', 7126], ['OG26-GIRATTO-LEITE-TRUFADO', 7124], ['OG26-GIRATTO-CROCANTE', 7124],
+  ['OG26-REGIONAIS-CAJA', 5617], ['OG26-REGIONAIS-GRAVIOLA', 5617], ['OG26-REGIONAIS-CUPUACU', 5616], ['OG26-REGIONAIS-TAPIOCA', 5617],
+  ['OG26-DISNEY-IOGURTE-MORANGO', 4275],
+  ['OG26-NETFLIX-TOP-HIT', 8776], ['OG26-NETFLIX-DEMOGORGON', 9600], ['OG26-NETFLIX-MUNDO-INVERTIDO', 6933],
+];
+
 // Inventário físico da câmara em 13/11/2026, em CAIXAS fechadas (folhas de contagem conferidas pelo dono).
 // Produto que não está aqui ficou com zero.
 const INVENTORY_2026_11_13 = [
@@ -1177,6 +1202,13 @@ const MIGRATIONS = [
       `);
     },
   },
+  {
+    version: 24,
+    name: 'Custo do estoque da câmara pela NF-e 567336 da Oggi (aplicado ao iniciar)',
+    up(db) {
+      db.prepare("INSERT INTO settings (key, value) VALUES ('pending_custo_oggi', 'nf567336') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+    },
+  },
 ];
 
 const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
@@ -1252,6 +1284,32 @@ function applyPendingTransfer(db, { log = console.log } = {}) {
   }
 }
 
+// Dá custo (abertura_custo) ao saldo da câmara que está SEM custo, pelo custo da caixa da NF-e 567336.
+// Não mexe em produto que já tem custo nem em produto sem saldo (esse ganha custo na próxima entrada).
+// Espera o inventário e a transferência de 14/11. Roda uma vez.
+function applyPendingCost(db, { log = console.log } = {}) {
+  const pending = db.prepare("SELECT value FROM settings WHERE key = 'pending_custo_oggi'").get();
+  if (!pending || pending.value !== 'nf567336') return null;
+  if (db.prepare("SELECT value FROM settings WHERE key IN ('pending_inventory', 'pending_transfer_loja2')").get()) return null;
+  const { createInventory } = require('./inventory');
+  const inv = createInventory(db);
+  const done = []; const skipped = [];
+  db.transaction(() => {
+    for (const [sku, boxCents] of CUSTO_CAIXA_NF567336) {
+      const p = db.prepare('SELECT id, name, stock_units, has_cost FROM products WHERE sku = ?').get(sku);
+      if (!p) { skipped.push(sku); continue; }
+      if (p.has_cost || p.stock_units <= 0) continue;
+      inv.openingCost({ productId: p.id, costCents: boxCents, costPer: 'caixa', user: 'Sistema (OK do dono em 20/12/2026)',
+        note: 'Custo da caixa pela NF-e 567336 da Oggi (06/06/2026): produtos + ICMS-ST + IPI' });
+      done.push(p.name);
+    }
+    db.prepare("DELETE FROM settings WHERE key = 'pending_custo_oggi'").run();
+  })();
+  const left = db.prepare('SELECT name FROM products WHERE has_cost = 0 AND stock_units > 0 ORDER BY name').all().map((r) => r.name);
+  log(`Custo da NF-e 567336 aplicado em ${done.length} produto(s).${left.length ? ` Ainda sem custo: ${left.join(', ')}.` : ''}${skipped.length ? ` Sem cadastro: ${skipped.join(', ')}` : ''}`);
+  return { done, left, skipped };
+}
+
 function runMigrations(db, file, { log = console.log, upTo = LATEST_VERSION } = {}) {
   let version = currentVersion(db);
   const pending = MIGRATIONS.filter((m) => m.version > version && m.version <= upTo);
@@ -1287,4 +1345,4 @@ function runMigrations(db, file, { log = console.log, upTo = LATEST_VERSION } = 
   return { from, to: version, backup };
 }
 
-module.exports = { runMigrations, applyPendingInventory, applyPendingTransfer, INVENTORY_2026_11_13, TRANSFER_LOJA2_2026_11_14, LATEST_VERSION, LOJA2, TEST_BARCODES, ORDER_DELETER_EMAIL, MOVEMENT_TYPES, MIGRATED_REASON, NONSALE_TYPES, FIN_ACCOUNTS };
+module.exports = { runMigrations, applyPendingInventory, applyPendingTransfer, applyPendingCost, CUSTO_CAIXA_NF567336, INVENTORY_2026_11_13, TRANSFER_LOJA2_2026_11_14, LATEST_VERSION, LOJA2, TEST_BARCODES, ORDER_DELETER_EMAIL, MOVEMENT_TYPES, MIGRATED_REASON, NONSALE_TYPES, FIN_ACCOUNTS };

@@ -42,6 +42,8 @@ require('./src/recurring').createRecurring(db).generate();
 require('./src/migrations').applyPendingInventory(db);
 // Transferência pendente para a Loja 2 (14/11/2026).
 require('./src/migrations').applyPendingTransfer(db);
+// Custo do estoque da câmara pela NF-e 567336 da Oggi (20/12/2026).
+require('./src/migrations').applyPendingCost(db);
 
 // MODO_TESTE=sim: só mostra a faixa "Ambiente de teste". Não lança mais dados de exemplo
 // online; para isso use o "Testar no Windows/Mac" no próprio computador.

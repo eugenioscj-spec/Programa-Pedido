@@ -8,7 +8,7 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
 - Render (plano pago, com disco `/data`, `DB_PATH=/data/oggi.db`). Publica sozinho a cada push na branch
   **`claude/oggi-sorvetes-b2b-ordering-lbo3ri`** (é nela que se trabalha; não há PR).
 - Node 22, Express 5, better-sqlite3, front-end em JS puro (`public/`). Testes: `npm test` (node:test) — rodar antes de enviar.
-- Migrações versionadas em `src/migrations.js` (cópia de segurança automática antes de migrar). Hoje: versão 23.
+- Migrações versionadas em `src/migrations.js` (cópia de segurança automática antes de migrar). Hoje: versão 24.
 - Datas sempre por `src/time.js`. Kardex imutável (correção = estorno). Dinheiro em centavos.
 - Variáveis no Render (o usuário cadastra; nunca pedir no chat): `CPLUG_EMPRESA/USUARIO/SENHA`,
   `REDE_CLIENT_ID/SECRET`, `REDE_USUARIO/SENHA` (produção), `ITAU_CLIENT_ID/SECRET`, `ITAU_CONTAS`
@@ -128,7 +128,12 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
 3. Taxas de cartão: a Rede de produção JÁ funciona (18/11). Falta o dono decidir como lançar: MDR (taxa) e antecipação (~2%) como despesas separadas?
 4. CMV das lojas pelo produto vendido (hoje: mercadoria enviada às lojas a custo) — pendência futura.
 5. Estoque de cada loja: o dono vai fazer inventário das lojas; depois criar estoque por loja (transferência entra, venda do CPlug sai).
-6. Custo do estoque da câmara (inventário de 13/11 entrou sem custo).
+6. Custo do estoque da câmara: 20/12/2026 o dono confirmou que a NF-e 567336 da Oggi (06/06/2026, R$ 13.963,14, boleto 21 dias)
+   tem o PREÇO ATUAL. Custo da caixa = produtos + ICMS-ST + IPI (Simples não aproveita crédito; ST+IPI = +24,6%); migração 24 +
+   `applyPendingCost` (server.js) lança abertura_custo no saldo SEM custo de 53 produtos (CUSTO_CAIXA_NF567336). Saídas antes
+   disso (transferência 14/11, pedidos) ficaram sem valor. 21 produtos do inventário NÃO estão na nota (Seleções, Tradicionais,
+   Disney exceto Homem-Aranha, Frutos Açaí/Manga/Morango, Zero Açaí/Chocolate/Coco, Fazenda Coco/Milho, Regionais Caju,
+   HK Pinta-Língua, Festa Iogurte, Sensa Clássico): continuam sem custo até outra nota ou o dono dizer.
 7. Decisões contábeis antigas ainda não confirmadas: transferência às lojas como CMV das lojas; perdas no CMV; brindes como despesa.
 8. Bancos: cadastrar Itaú/Santander/Cofre com saldo inicial; depois conexão automática (Open Finance).
 9. O dono disse ter "outras alterações" a pedir (ex.: preços) — perguntar.
