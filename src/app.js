@@ -137,7 +137,7 @@ function createApp(db, { testMode = false, whatsappLib = null } = {}) {
   // enviada no cabeçalho X-API-Key. LÊ tudo (GET) e só roda as ações combinadas (CLAUDE_ACOES): robôs de consulta do CPlug
   // e o relatório de caixa no WhatsApp para o dono/contatos (nunca para o grupo). Fica no Registro de alterações como "Claude".
   const CLAUDE_ACOES = new Set(['/integracoes/cplug/caixa', '/integracoes/cplug/caixa/procurar', '/integracoes/cplug/testar', '/integracoes/cplug/fiscal', '/integracoes/cplug/fiscal/produtos/simular', '/integracoes/cplug/custos',
-    '/lojas/caixas/buscar', '/integracoes/whatsapp/caixa/enviar']);
+    '/lojas/caixas/buscar', '/integracoes/whatsapp/caixa/enviar', '/integracoes/cplug/historico']);
   function claudeKeyOk(req) {
     const want = process.env.CLAUDE_API_KEY || '';
     const got = req.get('x-api-key') || '';
@@ -1235,6 +1235,23 @@ function createApp(db, { testMode = false, whatsappLib = null } = {}) {
     const r = await sync.run([date], 'manual');
     if (r.busy) throw new BusinessError('Já existe uma busca em andamento. Tente de novo em 1 minuto.', 409);
     res.json({ run: r });
+  });
+  // Histórico de vendas do CPlug (só leitura do CPlug; grava as vendas por dia como a busca normal, sem o caixa).
+  admin.post('/integracoes/cplug/historico', (req, res) => {
+    const to = T.isDate(String(req.body?.to || '')) ? String(req.body.to) : T.addDays(T.localDate(), -1);
+    const from = T.isDate(String(req.body?.from || '')) ? String(req.body.from) : T.addDays(to, -89);
+    if (from > to) throw new BusinessError('A data inicial é depois da final.');
+    if (to >= T.localDate()) throw new BusinessError('Use só dias já encerrados.');
+    if (T.addDays(from, 400) < to) throw new BusinessError('Escolha um período de até 400 dias.');
+    if (!sync.configured()) throw new BusinessError('Faltam as variáveis do CPlug no servidor.');
+    const r = sync.startHistory(from, to);
+    if (r.busy) throw new BusinessError('Já existe uma busca de histórico em andamento.', 409);
+    res.json(r);
+  });
+  admin.get('/integracoes/cplug/historico', (req, res) => {
+    const h = sync.historyStatus();
+    const days = db.prepare('SELECT MIN(date) AS first, MAX(date) AS last, COUNT(DISTINCT date) AS n FROM cplug_daily_totals').get();
+    res.json({ history: h, saved: days });
   });
   admin.put('/integracoes/lojas/:id', (req, res) => {
     const id = idParam(req);

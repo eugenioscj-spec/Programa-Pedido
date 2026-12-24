@@ -131,7 +131,7 @@ function createSync(db, { fetchDay = cplug.fetchDay, fetchCash = fetchDay === cp
   const configured = () => !!(env.CPLUG_EMPRESA && env.CPLUG_USUARIO && env.CPLUG_SENHA);
 
   // Busca e grava as datas pedidas. Devolve o registro da busca.
-  async function run(dates, kind = 'manual') {
+  async function run(dates, kind = 'manual', opts = {}) {
     if (running) return { busy: true, run: running };
     const runId = Number(db.prepare("INSERT INTO sync_runs (source, kind, dates) VALUES ('cplug', ?, ?)").run(kind, dates.join(',')).lastInsertRowid);
     running = { id: runId, kind, dates };
@@ -144,7 +144,7 @@ function createSync(db, { fetchDay = cplug.fetchDay, fetchCash = fetchDay === cp
         for (const s of result.stores) for (const e of s.errors) problems.push(`${s.name} ${date}: ${e}`);
         stores = Math.max(stores, saveDay(result));
         // Caixa: só de dias já encerrados (hoje o caixa ainda está aberto). Falha no caixa não derruba as vendas.
-        if (fetchCash && date < T.localDate()) {
+        if (fetchCash && opts.cash !== false && date < T.localDate()) {
           try {
             const cash = await fetchCash({ date, empresa: env.CPLUG_EMPRESA, usuario: env.CPLUG_USUARIO, senha: env.CPLUG_SENHA });
             for (const s of cash.stores) for (const e of s.errors) problems.push(`Caixa ${s.name} ${date}: ${e}`);
@@ -167,6 +167,32 @@ function createSync(db, { fetchDay = cplug.fetchDay, fetchCash = fetchDay === cp
     }
     return db.prepare('SELECT * FROM sync_runs WHERE id = ?').get(runId);
   }
+
+  // Histórico de VENDAS (sem o caixa): dias do período que ainda não têm venda gravada, um por vez, em segundo plano.
+  // Se a rotina estiver rodando, espera e tenta de novo. Só lê o CPlug e guarda em cplug_daily_* (como a busca normal).
+  let history = null;
+  function missingSalesDays(from, to) {
+    const out = [];
+    for (let d = from; d <= to; d = T.addDays(d, 1)) if (!db.prepare('SELECT 1 FROM cplug_daily_totals WHERE date = ?').get(d)) out.push(d);
+    return out;
+  }
+  function startHistory(from, to, { wait = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+    if (history && !history.finished_at) return { busy: true, history };
+    const days = missingSalesDays(from, to);
+    history = { from, to, total: days.length, done: 0, failed: [], started_at: new Date().toISOString(), finished_at: null };
+    const h = history;
+    (async () => {
+      for (const d of days) {
+        let r = await run([d], 'historico', { cash: false });
+        for (let i = 0; r && r.busy && i < 30; i += 1) { await wait(60000); r = await run([d], 'historico', { cash: false }); }
+        if (!r || r.busy || r.status === 'erro') h.failed.push(d); else h.done += 1;
+        if (r && r.status === 'erro' && /login|variáveis|rob[oô]/i.test(r.message || '')) break;
+      }
+      h.finished_at = new Date().toISOString();
+    })().catch((e) => { h.error = e.message; h.finished_at = new Date().toISOString(); });
+    return { started: true, history: h };
+  }
+  const historyStatus = () => history;
 
   // Só o caixa (relatório Movimento de Caixa) dos dias pedidos, sem refazer as vendas. Para completar o histórico.
   async function runCash(dates, kind = 'manual') {
@@ -268,7 +294,7 @@ function createSync(db, { fetchDay = cplug.fetchDay, fetchCash = fetchDay === cp
     return fetchCash({ date, empresa: env.CPLUG_EMPRESA, usuario: env.CPLUG_USUARIO, senha: env.CPLUG_SENHA });
   }
 
-  return { peekCash, run, runCash, missingCashDays, cashSince, due, start, saveDay, saveCash, configured, isRunning: () => running };
+  return { peekCash, run, runCash, startHistory, historyStatus, missingSalesDays, missingCashDays, cashSince, due, start, saveDay, saveCash, configured, isRunning: () => running };
 }
 
 module.exports = { createSync, rank, tokens, cplugKind };

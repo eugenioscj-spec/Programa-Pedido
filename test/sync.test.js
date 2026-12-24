@@ -78,3 +78,22 @@ test('de-para: tamanhos e linha Zero', () => {
   assert.equal(rank('1,5 LITROS NAPOLITANO ZERO AÇUCAR', products)[0].product.id, 4);
   assert.equal(rank('2 LITROS NAPOLITANO', products)[0].product.id, 3);
 });
+
+test('histórico de vendas: busca só os dias que faltam, sem o caixa, um por vez', async () => {
+  const asked = [];
+  const db = openDatabase(':memory:');
+  loadOggiCatalog(db, { withImages: false });
+  let cashCalls = 0;
+  const sync = createSync(db, { fetchDay: async ({ date }) => { asked.push(date); return day(date); }, fetchCash: async () => { cashCalls += 1; return { stores: [] }; }, env: ENV, log: () => {} });
+  await sync.run(['2026-10-02'], 'manual', { cash: false });
+  asked.length = 0;
+  assert.deepEqual(sync.missingSalesDays('2026-10-01', '2026-10-03'), ['2026-10-01', '2026-10-03']);
+  const r = sync.startHistory('2026-10-01', '2026-10-03', { wait: async () => {} });
+  assert.equal(r.started, true);
+  assert.equal(r.history.total, 2);
+  for (let i = 0; i < 50 && !sync.historyStatus().finished_at; i += 1) await new Promise((res) => setImmediate(res));
+  assert.deepEqual(asked, ['2026-10-01', '2026-10-03']);
+  assert.equal(sync.historyStatus().done, 2);
+  assert.equal(cashCalls, 0, 'histórico não busca o caixa');
+  assert.deepEqual(sync.missingSalesDays('2026-10-01', '2026-10-03'), []);
+});
