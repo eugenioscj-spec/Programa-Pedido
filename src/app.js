@@ -1317,6 +1317,29 @@ function createApp(db, { testMode = false, whatsappLib = null } = {}) {
     res.json({ date, stores, last_run: last || null });
   });
 
+  // Vendas por produto de cada loja num período (base para o pedido de reposição). Só leitura.
+  // Por dia e por produto do CPlug, com o produto do cadastro (de-para confirmado) e as unidades por caixa.
+  admin.get('/lojas/vendas/produtos', (req, res) => {
+    const to = T.isDate(String(req.query.to || '')) ? String(req.query.to) : T.addDays(T.localDate(), -1);
+    let from = T.isDate(String(req.query.from || '')) ? String(req.query.from) : T.addDays(to, -27);
+    if (from > to) from = to;
+    if (T.addDays(from, 366) < to) throw new BusinessError('Escolha um período de até 1 ano.');
+    const stores = db.prepare(`SELECT s.id, s.name, s.location_id, l.name AS location_name FROM int_stores s LEFT JOIN locations l ON l.id = s.location_id
+      WHERE s.source = 'cplug' AND s.active = 1 ${req.query.location_id ? 'AND s.location_id = ?' : ''} ORDER BY COALESCE(l.name, s.name)`)
+      .all(...(req.query.location_id ? [Number(req.query.location_id)] : [])).map((s) => {
+        const days = db.prepare('SELECT date FROM cplug_daily_totals WHERE store_id = ? AND date BETWEEN ? AND ? ORDER BY date').all(s.id, from, to).map((d) => d.date);
+        const rows = db.prepare(`SELECT d.code, d.name, p.id AS product_id, p.sku, p.name AS product_name, p.category, p.units_per_box,
+            SUM(d.quantity) AS quantity, SUM(d.value_cents) AS value_cents, COUNT(DISTINCT d.date) AS days_sold,
+            json_group_array(json_array(d.date, d.quantity)) AS by_day
+          FROM cplug_daily_products d
+          LEFT JOIN cplug_products c ON c.code = d.code AND c.name = d.name AND c.status = 'confirmado' LEFT JOIN products p ON p.id = c.product_id
+          WHERE d.store_id = ? AND d.date BETWEEN ? AND ? GROUP BY d.code, d.name ORDER BY quantity DESC`).all(s.id, from, to)
+          .map((r) => ({ ...r, by_day: JSON.parse(r.by_day) }));
+        return { ...s, days_with_data: days.length, first_day: days[0] || null, last_day: days[days.length - 1] || null, products: rows };
+      });
+    res.json({ from, to, stores });
+  });
+
   // ---------- admin: integração com a Rede (maquininhas) — teste ----------
   let redeLast = null;
   admin.get('/integracoes/rede', (req, res) => {

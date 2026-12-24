@@ -301,3 +301,29 @@ test('CMV por loja: custo do CPlug × quantidade vendida, só nos produtos com c
   assert.deepEqual([l.vendas_cents, l.vendas_com_custo_cents, l.custo_cents, l.cmv_pct], [8390, 5990, 2400, 40.1]);
   assert.equal(r.report.vendidos_sem_custo[0].nome, 'Copo 300ml');
 });
+
+test('vendas por produto da loja num período: soma, dias e produto do cadastro', async (t) => {
+  const db = openDatabase(':memory:');
+  const KEY = 'v'.repeat(40);
+  const old = process.env.CLAUDE_API_KEY;
+  process.env.CLAUDE_API_KEY = KEY;
+  t.after(() => { if (old === undefined) delete process.env.CLAUDE_API_KEY; else process.env.CLAUDE_API_KEY = old; });
+  const loc = db.prepare('SELECT id FROM locations LIMIT 1').get();
+  const st = Number(db.prepare("INSERT INTO int_stores (source, external_id, name, location_id) VALUES ('cplug', '77', 'CENTRO', ?)").run(loc.id).lastInsertRowid);
+  const pid = Number(db.prepare("INSERT INTO products (name, units_per_box) VALUES ('Picolé X', 39)").run().lastInsertRowid);
+  const prod = { id: pid, units_per_box: 39 };
+  db.prepare("INSERT INTO cplug_products (code, name, product_id, status) VALUES ('5', 'PICOLE X', ?, 'confirmado')").run(prod.id);
+  const ins = db.prepare('INSERT INTO cplug_daily_products (store_id, date, code, name, quantity, value_cents) VALUES (?, ?, ?, ?, ?, ?)');
+  const tot = db.prepare('INSERT INTO cplug_daily_totals (store_id, date, products_cents) VALUES (?, ?, ?)');
+  for (const [d, q] of [['2026-12-01', 3], ['2026-12-02', 5]]) { ins.run(st, d, '5', 'PICOLE X', q, q * 500); tot.run(st, d, q * 500); }
+  ins.run(st, '2026-11-01', '5', 'PICOLE X', 99, 1);
+  const server = createApp(db).listen(0);
+  t.after(() => server.close());
+  const r = await (await fetch(`http://127.0.0.1:${server.address().port}/api/admin/lojas/vendas/produtos?from=2026-12-01&to=2026-12-31`, { headers: { 'X-API-Key': KEY } })).json();
+  const s = r.stores[0];
+  assert.equal(s.days_with_data, 2);
+  assert.equal(s.products[0].quantity, 8);
+  assert.equal(s.products[0].days_sold, 2);
+  assert.equal(s.products[0].product_id, prod.id);
+  assert.equal(s.products[0].units_per_box, prod.units_per_box);
+});
