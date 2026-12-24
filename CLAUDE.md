@@ -299,6 +299,13 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     também pagam, taxa a definir (por ora = CMV médio dos não licenciados, 59,7%). Planilha "CMV dos produtos Oggi.xlsx" (fora do
     repo). DECISÃO DO DONO: CMV de 60% no planejamento até ter todos os valores. O custo do estoque no sistema segue SEM royalty
     (incluir só com OK).
+20. Pedido de reposição das lojas (24/12/2026): `GET /lojas/vendas/produtos?from&to&location_id` (vendas por produto do CPlug,
+    só leitura). Loja 1: contagem do dono (caixa fechada + "UN" contado ou caixa aberta = meia caixa) × venda/dia (maior média
+    4,5 sem × 42 dias, +10% temporada); pede se dura < 14 dias, repõe ~21 dias. Regras do dono: sem picolé Zero na Loja 1; picolés
+    de 2 em 2 cx; potes de 4 em 4 cx POR SABOR; açaí 200g cx avulsa; açaí 1,5L de 4 em 4. Sugestão 81 cx; PEDIDO REAL nº 397307
+    (portal oggi.gestao.me, 24/12): 102 cx, R$ 4.360,10 + royalties R$ 1.119,76 (25,7%) = R$ 5.479,86 — o dono pôs a mais Minnie,
+    Mickey, açaí 1,5L e 200g Banana, +2 Torta, +2 Sensa Choc. Branco e os Duetto Leitinho/Frutas Vermelhas/Mousse (vitrine de potes
+    completa?) e tirou Queijo c/ Goiabada, Giratto Leite Trufado e Sensa Bombom. Próximo: Loja 2 + câmara (dono vai preencher).
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e
     alertas, relatório automático de segunda-feira, cópia de segurança fora do Render, feriados no "dia útil".
