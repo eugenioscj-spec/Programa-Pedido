@@ -305,7 +305,13 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
     de 2 em 2 cx; potes de 4 em 4 cx POR SABOR; açaí 200g cx avulsa; açaí 1,5L de 4 em 4. Sugestão 81 cx; PEDIDO REAL nº 397307
     (portal oggi.gestao.me, 24/12): 102 cx, R$ 4.360,10 + royalties R$ 1.119,76 (25,7%) = R$ 5.479,86 — o dono pôs a mais Minnie,
     Mickey, açaí 1,5L e 200g Banana, +2 Torta, +2 Sensa Choc. Branco e os Duetto Leitinho/Frutas Vermelhas/Mousse (vitrine de potes
-    completa?) e tirou Queijo c/ Goiabada, Giratto Leite Trufado e Sensa Bombom. Próximo: Loja 2 + câmara (dono vai preencher).
+    completa?) e tirou Queijo c/ Goiabada, Giratto Leite Trufado e Sensa Bombom.
+    24/12: HISTÓRICO do CPlug buscado de 01/06 a 11/11 (botão Integrações → CPlug → "Buscar o histórico de vendas"; POST/GET
+    /integracoes/cplug/historico, sem o caixa): vendas de 01/06 a hoje no sistema. Loja 2 abriu 18/06; pico ago/set ~27 mil un/mês,
+    nov 15 mil, dez ~12 mil (cai com as chuvas); Loja 1 jun 9,6 mil → nov 4,7 mil. Pedido sugerido Loja 2 + câmara (estoque das
+    duas juntas, venda = máx(4,5 sem; nov+dez) + B2B externo, sem acréscimo de temporada): 135 cx, ~R$ 6.512 + royalties ~R$ 1.438.
+    Disney contada como zero (perda na câmara aberta). Sobra: picolés Netflix na Loja 2/câmara ~700 un (7–10 meses de venda).
+    Kardex: pedidos B2B registrados para a Loja 2 = 8.373 un em 6 semanas × ~17 mil vendidas: parte da reposição não é lançada.
 10. Escala para ~20 lojas: avaliar API paga do CPlug (custo por acesso ou por loja — ele perguntou ao suporte), perfis de acesso
     para os sócios (contador = financeiro; sócio de Sinop = operacional; investidores = leitura), DRE semanal por loja com metas e
     alertas, relatório automático de segunda-feira, cópia de segurança fora do Render, feriados no "dia útil".
