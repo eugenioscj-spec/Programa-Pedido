@@ -1759,6 +1759,15 @@ async function renderIntegrations() {
         <div class="field"><label>&nbsp;</label><a class="btn btn-secondary ${INT.search && INT.search.summary ? '' : 'hidden'}" href="/api/admin/integracoes/cplug/caixa/procurar/diagnostico">Baixar detalhes</a></div>
       </div>
       <div id="int-search">${INT.search ? cashSearchResult(INT.search) : ''}</div>
+      <h3 style="margin-bottom:4px">Histórico de vendas</h3>
+      <p class="small muted">Busca no CPlug, só lendo, as vendas por produto dos dias antigos que ainda não estão no sistema (sem o caixa),
+        um dia por vez, em segundo plano. Serve para o pedido de reposição e as análises. Pode levar cerca de 1 hora; pode sair da tela.</p>
+      <div class="row">
+        <div class="field"><label>De</label><input type="date" id="hist-from" value="2026-06-01"></div>
+        <div class="field"><label>Até</label><input type="date" id="hist-to" value="2026-11-11"></div>
+        <div class="field"><label>&nbsp;</label><button class="btn-secondary" id="btn-int-hist" ${ok ? '' : 'disabled'}>Buscar o histórico de vendas</button></div>
+      </div>
+      <div id="int-hist" class="small"></div>
     </div>
     <div id="int-result">${r ? integrationResult(r) : ''}</div>
     <div class="card" id="custos-card"><div class="empty">Carregando…</div></div>
@@ -1787,6 +1796,21 @@ async function renderIntegrations() {
       cashBtn.disabled = false;
     }
     renderIntegrations();
+  }));
+  const histBox = () => $('#int-hist');
+  const pollHist = async () => {
+    const r = await api('/api/admin/integracoes/cplug/historico');
+    const box = histBox(); if (!box) return;
+    const h = r.history; const sv = r.saved || {};
+    box.innerHTML = `Vendas guardadas: ${sv.n || 0} dias${sv.first ? ` (de ${fmtDate(sv.first, false)} a ${fmtDate(sv.last, false)})` : ''}.`
+      + (h ? ` Busca de ${fmtDate(h.from, false)} a ${fmtDate(h.to, false)}: ${h.done} de ${h.total} dias${h.failed.length ? `, ${h.failed.length} com erro` : ''}${h.finished_at ? ' — concluída.' : ' — em andamento…'}` : '');
+    if (h && !h.finished_at) setTimeout(() => pollHist().catch(() => {}), 10000);
+  };
+  pollHist().catch(() => {});
+  $('#btn-int-hist').addEventListener('click', () => guard(async () => {
+    await api('/api/admin/integracoes/cplug/historico', { method: 'POST', body: { from: $('#hist-from').value, to: $('#hist-to').value } });
+    toast("Busca do histórico iniciada.", "ok");
+    pollHist().catch(() => {});
   }));
   const searchBtn = $('#btn-int-search');
   const pollSearch = async () => {
