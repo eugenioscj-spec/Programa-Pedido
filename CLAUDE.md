@@ -138,7 +138,8 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
 7. Decisões contábeis antigas ainda não confirmadas: transferência às lojas como CMV das lojas; perdas no CMV; brindes como despesa.
 8. Bancos: cadastrar Itaú/Santander/Cofre com saldo inicial; depois conexão automática (Open Finance).
 9. O dono disse ter "outras alterações" a pedir (ex.: preços) — perguntar.
-11. Itaú: certificado gerado (28/11). Testar "Buscar extrato agora" após liberação dos escopos (até 2 dias úteis); se a filial der 403, pedir à gerente.
+11. Itaú: certificado gerado (28/11). Saldo/extrato dão 401 "ClientID not enable" (falta o Itaú habilitar o Client ID na API de Extrato).
+    28/12/2026: ainda 401; o dono reenviou o pedido (e-mail) à gerente e ao e-mail do Itaú que mandou a planilha. Aguardando resposta.
 12. Estratégia (19/11/2026): meta de 20 lojas e venda por R$ 10 mi+ → proposta de menus por área, painel executivo, DRE por loja
     (EBITDA de loja), orçamento × realizado, fechamento mensal com trava, auditoria, cadastro de lojas (CAPEX, m², aluguel),
     pacote de valuation (LTM, SSS, cohort). FEITO em 19/11: menus, cadastro de lojas, feriados, registro, painel executivo.
