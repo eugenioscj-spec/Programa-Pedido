@@ -24,6 +24,8 @@ branch desta mesma): 1 Fiscal e Contabilidade (session_01K7CQiZ2Z4c6KdEomgd7TLg)
 (session_01K7CQiVXpr6rYmu3bCaHqoY) · 5 Comercial — B2B, vendedor, CRM (session_01K7CQiX8yU2NfqSbYAkPKcv) · 6 Pessoas
 (session_01K7CQiUwWqvE1U1VjzqNVx3) · 7 Sócios e Expansão (session_01K7CQiYtZ6wARXyEdDVJN3k) · 8 Marketing — Instagram, criativos,
 vídeos, tráfego pago, promoções (session_01K7CQiYZSfXDosR4HFk9hRC; separada da 5 em 29/12 a pedido do dono).
+· 9 Empreender Clima — estudar o programa do governo e escrever projeto para captar recursos (terreno + usina solar)
+(session_01K7CQiVZp9e8YT2RgXPoEaL; criada em 29/12).
 Regras: as subseções NÃO alteram código nem este arquivo; mandam à Central "DECISÃO – [frente] – [data]" (o que, motivo, valores,
 muda número contábil/sistema?, frentes afetadas, próximo passo, substitui qual). A Central registra aqui, em "Decisões das frentes",
 com data e frente, sem dados pessoais. Se mudar número contábil, o sistema ou o CPlug, ou contrariar decisão registrada: anotar
