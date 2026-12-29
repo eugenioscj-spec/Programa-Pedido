@@ -17,6 +17,21 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
   `GETNET_SFTP_HOST/PORTA/USUARIO/SENHA/PASTA` (ou `GETNET_SFTP_CHAVE` + `GETNET_SFTP_FRASE`): diretório do Extrato Eletrônico;
   2º login da Getnet: `GETNET_2_SFTP_USUARIO/SENHA` (HOST/PORTA/PASTA herdam da 1ª se não informados).
 
+## Organização em frentes (29/12/2026, pedido do dono)
+Esta conversa (session_01L84cYC9GxC4UXo1rwQfrBQ) é a CENTRAL. Subseções (sessões na nuvem, ambiente env_01E3uSqQESJE1mrexNjdu8kn,
+branch desta mesma): 1 Fiscal e Contabilidade (session_01K7CQiZ2Z4c6KdEomgd7TLg) · 2 Resultado e Orçamento
+(session_01K7CQiWGjGrvewrNPPaYR1Y) · 3 Bancos, Cartões e Caixa (session_01K7CQiYrmhZFEyGB4T3p6hi) · 4 Estoque e Compras
+(session_01K7CQiVXpr6rYmu3bCaHqoY) · 5 Comercial e Marketing (session_01K7CQiX8yU2NfqSbYAkPKcv) · 6 Pessoas
+(session_01K7CQiUwWqvE1U1VjzqNVx3) · 7 Sócios e Expansão (session_01K7CQiYtZ6wARXyEdDVJN3k).
+Regras: as subseções NÃO alteram código nem este arquivo; mandam à Central "DECISÃO – [frente] – [data]" (o que, motivo, valores,
+muda número contábil/sistema?, frentes afetadas, próximo passo, substitui qual). A Central registra aqui, em "Decisões das frentes",
+com data e frente, sem dados pessoais. Se mudar número contábil, o sistema ou o CPlug, ou contrariar decisão registrada: anotar
+"aguardando OK" e perguntar ao dono antes de agir. Decisão que afeta outra frente: avisar a subseção dela. "Resumo das frentes" =
+por frente: decidido, pendente, prazo e o que depende do dono.
+
+## Decisões das frentes (registradas pela Central)
+(nenhuma ainda)
+
 ## Decisões já tomadas (não mudar sem perguntar)
 - Regra do dono: não decidir sozinho nada que mude números contábeis; planejar e esperar o OK.
 - Lojas: Loja 1 - Centro = CPlug "MT SINOP SETOR COMERCIAL" (CNPJ 63.532.954/0001-65, PV Rede 107468247, matriz);
