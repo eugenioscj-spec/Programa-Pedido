@@ -21,8 +21,9 @@ Conversar sempre em português, com linguagem simples (o usuário não é progra
 Esta conversa (session_01L84cYC9GxC4UXo1rwQfrBQ) é a CENTRAL. Subseções (sessões na nuvem, ambiente env_01E3uSqQESJE1mrexNjdu8kn,
 branch desta mesma): 1 Fiscal e Contabilidade (session_01K7CQiZ2Z4c6KdEomgd7TLg) · 2 Resultado e Orçamento
 (session_01K7CQiWGjGrvewrNPPaYR1Y) · 3 Bancos, Cartões e Caixa (session_01K7CQiYrmhZFEyGB4T3p6hi) · 4 Estoque e Compras
-(session_01K7CQiVXpr6rYmu3bCaHqoY) · 5 Comercial e Marketing (session_01K7CQiX8yU2NfqSbYAkPKcv) · 6 Pessoas
-(session_01K7CQiUwWqvE1U1VjzqNVx3) · 7 Sócios e Expansão (session_01K7CQiYtZ6wARXyEdDVJN3k).
+(session_01K7CQiVXpr6rYmu3bCaHqoY) · 5 Comercial — B2B, vendedor, CRM (session_01K7CQiX8yU2NfqSbYAkPKcv) · 6 Pessoas
+(session_01K7CQiUwWqvE1U1VjzqNVx3) · 7 Sócios e Expansão (session_01K7CQiYtZ6wARXyEdDVJN3k) · 8 Marketing — Instagram, criativos,
+vídeos, tráfego pago, promoções (session_01K7CQiYZSfXDosR4HFk9hRC; separada da 5 em 29/12 a pedido do dono).
 Regras: as subseções NÃO alteram código nem este arquivo; mandam à Central "DECISÃO – [frente] – [data]" (o que, motivo, valores,
 muda número contábil/sistema?, frentes afetadas, próximo passo, substitui qual). A Central registra aqui, em "Decisões das frentes",
 com data e frente, sem dados pessoais. Se mudar número contábil, o sistema ou o CPlug, ou contrariar decisão registrada: anotar
