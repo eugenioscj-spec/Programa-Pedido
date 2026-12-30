@@ -33,7 +33,9 @@ com data e frente, sem dados pessoais. Se mudar número contábil, o sistema ou 
 por frente: decidido, pendente, prazo e o que depende do dono.
 
 ## Decisões das frentes (registradas pela Central)
-(nenhuma ainda)
+- 30/12/2026 · 8 Marketing: as duas lojas funcionam só até as 16h em 31/12/2026 (véspera de Ano Novo); aviso A4 impresso
+  aprovado pelo dono para as portas. Horário de 01/01/2027 não informado. Não muda número nem sistema (caixa do CPlug de 31/12
+  fecha mais cedo = vendas menores, não é alerta). Avisadas as frentes 3 e 6. Plano de marketing (R$ 200/mês, 3 h/semana) só PROPOSTO.
 
 ## Decisões já tomadas (não mudar sem perguntar)
 - Regra do dono: não decidir sozinho nada que mude números contábeis; planejar e esperar o OK.
